@@ -34,13 +34,13 @@ final class Battery {
         prefs(a).edit().putBoolean("asked", true).apply();
         new AlertDialog.Builder(a)
                 .setTitle("Keep downloads going")
-                .setMessage("Some phones stop downloads when the screen is off, to save the battery. "
+                .setMessage("Your download has started. Some phones stop downloads when the screen is off, to save the battery. "
                         + "Allow Smart Downloader to keep running in the background, so your downloads finish? "
                         + "Android will ask you once more: choose Allow there.")
                 .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { open(a); }
                 })
-                .setNegativeButton("Not now", null)
+                .setNegativeButton("No", null)
                 .show();
     }
 
@@ -49,7 +49,12 @@ final class Battery {
         try {
             a.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + a.getPackageName())));
         } catch (Throwable t) {
-            try { a.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Throwable ignored) { }
+            try {
+                a.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                // this is Android's whole list, not the question for this app: say what to do there
+                android.widget.Toast.makeText(a, "Find Smart Downloader in the list, and choose the option that lets it run in the background.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) { }
         }
     }
 }

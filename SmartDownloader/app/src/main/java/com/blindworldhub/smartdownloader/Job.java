@@ -86,8 +86,8 @@ final class Job {
     String status() {
         switch (state) {
             case WAITING: return "Waiting to start.";
-            case PAUSED: return "Paused" + (percent > 0 ? " at " + Math.round(percent) + " percent" : "") + ". Press Resume to go on."
-                    + (error.length() > 0 ? " " + error : "");
+            case PAUSED: return "Paused" + (percent > 0 ? " at " + Math.round(percent) + " percent" : "") + "."
+                    + (stoppedByClose ? "" : " Press Resume to go on.") + (error.length() > 0 ? " " + error : "");
             case RUNNING: {
                 StringBuilder b = new StringBuilder();
                 if (playlist && items > 0) b.append(audio ? "Item " : "Video ").append(item).append(" of ").append(items).append(". ");
@@ -102,7 +102,8 @@ final class Job {
             }
             case DONE: {
                 int n = mediaCount();
-                if (saved.isEmpty()) return skippedAll() ? "Finished. " + note : "Finished, but no file was saved.";
+                if (saved.isEmpty()) return skippedAll() ? "Finished. " + note + (error.length() > 0 ? " " + error : "")
+                        : "Finished, but no file was saved.";
                 Saver.Saved m = main();
                 String s = (n <= 1 ? "Saved: " + m.name : n + " files saved") + ", in the " + m.where + " folder.";
                 int subs = saved.size() - n;
@@ -185,7 +186,7 @@ final class Job {
             j.state = PAUSED;
             j.closedCount++;
             j.stoppedByClose = j.closedCount <= 3;
-            j.error = j.stoppedByClose ? "It stopped when the app was closed. It goes on by itself."
+            j.error = j.stoppedByClose ? "It stopped when the app was closed, and goes on by itself when you open the app."
                     : "It stopped when the app was closed.";
         }
         return j;

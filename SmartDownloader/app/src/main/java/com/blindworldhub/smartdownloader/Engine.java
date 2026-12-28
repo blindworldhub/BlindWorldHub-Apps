@@ -12,6 +12,7 @@ import com.yausername.youtubedl_android.YoutubeDLResponse;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import kotlin.Unit;
@@ -122,6 +123,8 @@ final class Engine {
                     return "A new download engine came out, but it did not work on this phone, so the app kept version " + version(c) + ".";
                 }
                 AppLog.info(c, "Engine", "the new yt-dlp did not run here, and the old one could not be put back");
+                return "A new download engine came out, but it does not work on this phone, and the one before could not be "
+                        + "put back. Press Menu, then Send a problem report.";
             }
             AppLog.info(c, "Engine", "update: " + s + ", now " + version(c));
             return s == YoutubeDL.UpdateStatus.DONE ? "The download engine was updated to version " + version(c) + "."
@@ -363,10 +366,17 @@ final class Engine {
      */
     static String plain(Context c, String url, String err) {
         String p = plain(err);
-        if (Engine2.wants(url) && !Engine2.present(c))
-            p += " TikTok and Instagram need the newer download engine, and it works only on 64-bit phones. "
-                    + "This phone runs the app as 32-bit, so these sites may not work here.";
+        if (Engine2.wants(url) && !Engine2.present(c) && maybe64(err, p))
+            p += " On this phone TikTok and Instagram may not work: their newer download engine needs a 64-bit phone.";
         return p;
+    }
+
+    /** The error could come from the missing second engine (not a private, removed or too-big video, say). */
+    private static boolean maybe64(String err, String said) {
+        String e = err == null ? "" : err.toLowerCase(Locale.US);
+        if (e.contains("impersonat") || e.contains("unable to extract")) return true;
+        return said.startsWith("The download did not work.") || said.startsWith("This site asked to sign in")
+                || said.startsWith("No internet");
     }
 
     /** yt-dlp's error, said simply. */

@@ -222,6 +222,15 @@ jobs:
             -f lavfi -i "sine=frequency=440,aformat=channel_layouts=stereo" -f lavfi -i "anoisesrc=color=pink:amplitude=0.25,aformat=channel_layouts=stereo" \
             -filter_complex "[1:a][2:a]amix=inputs=2:duration=shortest[a]" -map 0:v -map "[a]" -t 6 \
             -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest web/clip.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=660 -t 4 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest web/clip2.mp4
+          # a playlist: a podcast-style feed of the two clips and one file that is not there
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<rss version="2.0"><channel><title>Test list</title>' \
+            '<link>http://10.0.2.2:8000/</link><description>Smart Downloader test</description>' \
+            '<item><title>First</title><guid>first</guid><enclosure url="http://10.0.2.2:8000/clip.mp4" type="video/mp4" length="1"/></item>' \
+            '<item><title>Second</title><guid>second</guid><enclosure url="http://10.0.2.2:8000/clip2.mp4" type="video/mp4" length="1"/></item>' \
+            '<item><title>Missing</title><guid>missing</guid><enclosure url="http://10.0.2.2:8000/missing.mp4" type="video/mp4" length="1"/></item>' \
+            '</channel></rss>' > web/feed.xml
           ls -la web
           cd web && nohup python3 -m http.server 8000 > ../http.log 2>&1 &
           sleep 2 && curl -sI http://127.0.0.1:8000/clip.mp4 | head -1

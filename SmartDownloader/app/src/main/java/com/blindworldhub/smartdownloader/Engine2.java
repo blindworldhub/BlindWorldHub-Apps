@@ -97,6 +97,15 @@ final class Engine2 {
                 AppLog.info(c, "Engine2", "unpacked in " + (System.currentTimeMillis() - t0) + " ms");
             }
             if (!ytdlp(c).isFile() || ytdlp(c).length() == 0) copy(builtInYtdlp(c), ytdlp(c));
+            // checked before with these same files: no Python start now (it would slow the first Find on small phones)
+            File checked = new File(home(c), "checked.txt");
+            String sig = want + "|" + ytdlp(c).length() + ":" + ytdlp(c).lastModified();
+            if (sig.equals(read(checked))) {
+                AppLog.info(c, "Engine2", "ready (the same files as checked before)");
+                ready = true;
+                failed = null;
+                return true;
+            }
             String v = versionOrNull(c);
             if (v == null && !sameFile(ytdlp(c), builtInYtdlp(c))) {
                 // the updated yt-dlp does not start (after an app update, say): back to the one inside the app
@@ -110,6 +119,7 @@ final class Engine2 {
             if (!Pattern.compile("(?m)\\bcurl_cffi\\s*$").matcher(targets).find())
                 throw new Exception("curl_cffi does not work here: " + Engine.firstLine(targets.replace('\n', ' ')));
             AppLog.info(c, "Engine2", "ready, yt-dlp " + v + ", curl_cffi works");
+            write(checked, want + "|" + ytdlp(c).length() + ":" + ytdlp(c).lastModified());
             ready = true;
             failed = null;
             return true;

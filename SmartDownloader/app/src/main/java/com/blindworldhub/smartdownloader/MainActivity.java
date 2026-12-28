@@ -110,8 +110,11 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
     @Override
     protected void onResume() {
         super.onResume();
-        DownloadService.resumeStopped(this);
+        List<String> goingOn = DownloadService.resumeStopped(this);
         onJobs();
+        if (!goingOn.isEmpty())
+            say((goingOn.size() == 1 ? "Your download goes on from where it stopped: " + goingOn.get(0)
+                    : goingOn.size() + " downloads go on from where they stopped") + ". You can pause it under Downloads.");
         Updates.resumed(this);
         if (!pollAsked) {
             pollAsked = true;
@@ -776,7 +779,8 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
             String when = same.state == Job.DONE ? "You already downloaded this, with the same choice." : "This is already in the list of downloads, with the same choice.";
             new AlertDialog.Builder(this)
                     .setTitle("Already downloaded")
-                    .setMessage(when + "\n" + same.title + "\n" + same.choice + "\n\nDo you want to download it again?")
+                    .setMessage(when + "\n" + same.title + "\n" + same.choice + "\n\nDo you want to download it again?"
+                            + (j.playlist ? " Every video of the playlist is downloaded again." : ""))
                     .setPositiveButton("Download again", new DialogInterface.OnClickListener() {
                         // a playlist: download again also the videos that were downloaded before with this choice
                         @Override public void onClick(DialogInterface d, int w) { checkSpace(j.playlist ? j.withArg("--no-download-archive") : j); }
@@ -828,6 +832,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
             return;
         }
         DownloadService.add(this, j);
+        if (j.state == Job.PAUSED) { say(j.title + ". " + j.status()); return; }      // Android did not let it start
         say("Download started: " + j.title + ". You can follow it below, under Downloads, and in the notification.");
         Battery.askOnce(this);
     }
@@ -1170,7 +1175,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
         String msg = "Smart Downloader, version " + Updates.myVersionName(this) + ".\n"
                 + "Developer: " + DEVELOPER + ".\n\n"
                 + "Downloads videos and audio from YouTube, TikTok, Instagram, Facebook and many other sites, on Wi-Fi or "
-                + "mobile data. Video: MP4, MKV, WEBM and 3GP. Audio: MP3, M4A, AAC, OPUS, OGG, WAV and FLAC.\n\n"
+                + "mobile data. Video: MP4, MKV, WEBM, MOV, AVI and 3GP. Audio: MP3, M4A, AAC, OPUS, OGG, WAV and FLAC.\n\n"
                 + "Download engine: yt-dlp " + Engine.version(this) + ", with FFmpeg.\n\n"
                 + "Files are saved in your Download folder, in Smart Downloader. A playlist gets its own folder there.\n\n"
                 + "Please download only what you have the right to save.";

@@ -100,7 +100,7 @@ final class Formats {
         long mp4, webm, any, mp4Low, webmLow, anyLow;       // ...Low: 30 frames per second or less
         boolean fast, slow;                                 // more than 30, or 30 or less, frames per second
         boolean avcFast, avcSlow, av1Fast, av1Slow;         // H.264 or AV1 in MP4, at each of those
-        int maxFps;
+        int maxFps, lowFps;                                 // the most frames per second, and the most of 30 or less
     }
 
     /** One sound alone, as the site gives it. */
@@ -155,6 +155,7 @@ final class Formats {
             boolean low = fps <= 0 || fps <= 31;
             if (low) s.slow = true; else s.fast = true;
             s.maxFps = Math.max(s.maxFps, (int) Math.round(fps));
+            if (low && fps > 0) s.lowFps = Math.max(s.lowFps, (int) Math.round(fps));
             if ("mp4".equals(ext)) {
                 s.mp4 = Math.max(s.mp4, size);
                 if (low) s.mp4Low = Math.max(s.mp4Low, size);
@@ -206,19 +207,21 @@ final class Formats {
                         "-f", "bv*[height=" + h + "][ext=webm]+ba[ext=webm]", MERGE, "webm"));
             }
             if (both) {
-                // the same height at 30 frames per second or less: a smaller file, and easier for old phones
+                // the same height at 30 frames per second or less (the number is said: 30, 25 or 24): a smaller
+                // file, and easier for old phones
                 long lv = s.mp4Low > 0 ? s.mp4Low : s.anyLow;
-                mp4.add(new Option("MP4", h + "-30", quality(h) + ", 30 frames per second" + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                String lowWord = ", " + (s.lowFps > 0 ? s.lowFps : 30) + " frames per second";
+                mp4.add(new Option("MP4", h + "-30", quality(h) + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4"));
-                mkv.add(new Option("MKV", h + "-30", quality(h) + ", 30 frames per second" + about(s.anyLow > 0 ? s.anyLow + f.anyAudio : 0) + kbps(f.anyKbps),
+                mkv.add(new Option("MKV", h + "-30", quality(h) + lowWord + about(s.anyLow > 0 ? s.anyLow + f.anyAudio : 0) + kbps(f.anyKbps),
                         false, s.anyLow > 0 ? s.anyLow + f.anyAudio : 0,
                         "-f", "bv*[height=" + h + "][fps<=31]+ba/bv*[height=" + h + "]+ba/b[height=" + h + "]/bv*[height<=" + h + "]+ba/b",
                         MERGE, "mkv", "--remux-video", "mkv"));
-                mov.add(new Option("MOV", h + "-30", quality(h) + ", 30 frames per second" + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                mov.add(new Option("MOV", h + "-30", quality(h) + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4", "--remux-video", "mov"));
                 if (s.webmLow > 0 && f.webmAudio) {
                     long ws = s.webmLow + (f.opus > 0 ? f.opus : f.anyAudio);
-                    webm.add(new Option("WEBM", h + "-30", quality(h) + ", 30 frames per second" + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps),
+                    webm.add(new Option("WEBM", h + "-30", quality(h) + lowWord + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps),
                             false, ws, "-f", "bv*[height=" + h + "][fps<=31][ext=webm]+ba[ext=webm]/bv*[height=" + h + "][ext=webm]+ba[ext=webm]", MERGE, "webm"));
                 }
             }
@@ -253,7 +256,9 @@ final class Formats {
 
     /** AVI is made on the phone (picture MPEG-4, sound MP3, the classic AVI that old players know). */
     private static Option avi(int h, String what, long bytes) {
-        return new Option("AVI", "" + h, what + about(bytes) + ", sound 192 kbps (made on the phone, slower)", false, bytes,
+        // the size known is the download's; the AVI made from it may come out bigger (its picture kind is older)
+        return new Option("AVI", "" + h, what + ", sound 192 kbps, made on the phone (slower)"
+                + (bytes > 0 ? ", the download is about " + size(bytes) + ", the AVI file may be bigger" : ""), false, bytes,
                 "-f", "bv*[height<=" + h + "][ext=mp4]+ba[ext=m4a]/bv*[height<=" + h + "]+ba/b[height<=" + h + "]/b",
                 "--recode-video", "avi",
                 "--postprocessor-args", "VideoConvertor:-c:v mpeg4 -q:v 4 -c:a libmp3lame -b:a 192k -ac 2");
@@ -308,7 +313,8 @@ final class Formats {
         // made at the chosen kbps: from a sound of another kind, so that it is really made again at that quality
         String from = "M4A".equals(t) || "AAC".equals(t) ? "ba[acodec^=opus]/ba/b" : "OPUS".equals(t) ? "ba[ext=m4a]/ba/b" : "ba/b";
         for (int k : KBPS) {
-            String q = k >= 320 ? " (best)" : k == 128 ? " (good, smaller file)" : k <= 48 ? " (smallest file, for speech)" : "";
+            String q = k >= 320 ? " (best)" : k == 128 ? " (good, smaller file)" : k <= 32 ? " (smallest file, for speech)"
+                    : k <= 48 ? " (small file, for speech)" : "";
             long bytes = duration * k * 125L;
             List<String> a = new ArrayList<String>(Arrays.asList("-f", from, "-x", "--audio-format", fmt, "--audio-quality", k + "K", "--embed-metadata"));
             // FFmpeg in the app has its own OPUS and OGG (Vorbis) makers, not the outside ones yt-dlp asks for by name
@@ -316,7 +322,7 @@ final class Formats {
             boolean average = "MP3".equals(t) && Arrays.binarySearch(MP3_CBR, k) < 0;
             // LAME's average bitrate (ABR): any kbps from 8 to 320, the file comes out at about that kbps
             if (average) a.addAll(Arrays.asList("--postprocessor-args", "ExtractAudio:-abr 1"));
-            list.add(new Option(t, "" + k, k + " kbps" + (average ? " (average)" : "") + q + about(bytes), true, bytes, a.toArray(new String[0])));
+            list.add(new Option(t, "" + k, k + " kbps" + (average ? " on average" : "") + q + about(bytes), true, bytes, a.toArray(new String[0])));
         }
         return list;
     }

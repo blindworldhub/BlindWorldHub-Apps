@@ -61,11 +61,12 @@ public class FormatsTest {
         assertEquals(13, mp3.size());
         assertEquals("320 kbps (best), about 4.8 MB", mp3.get(0).label);
         assertEquals("128 kbps (good, smaller file), about 1.9 MB", mp3.get(4).label);
-        assertEquals("48 kbps (smallest file, for speech), about 0.7 MB", mp3.get(11).label);
-        assertEquals("70 kbps (average), about 1.0 MB", mp3.get(9).label);
+        assertEquals("48 kbps (small file, for speech), about 0.7 MB", mp3.get(11).label);
+        assertEquals("70 kbps on average, about 1.0 MB", mp3.get(9).label);
+        assertEquals("32 kbps (smallest file, for speech), about 0.5 MB", mp3.get(12).label);
         assertTrue(mp3.get(9).args.containsAll(Arrays.asList("--audio-quality", "70K", "--postprocessor-args", "ExtractAudio:-abr 1")));
         assertFalse(mp3.get(4).args.contains("ExtractAudio:-abr 1"));
-        assertEquals("100 kbps (average), about 1.5 MB", mp3.get(6).label);
+        assertEquals("100 kbps on average, about 1.5 MB", mp3.get(6).label);
         assertTrue(mp3.get(4).args.containsAll(Arrays.asList("--audio-format", "mp3", "--audio-quality", "128K")));
         List<Formats.Option> m4a = m.audio.get("M4A");
         assertEquals(14, m4a.size());

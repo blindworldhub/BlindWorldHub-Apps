@@ -186,7 +186,7 @@ public final class DownloadService extends Service {
         } catch (Throwable t) {
             // Android did not allow it now (the app is not on the screen, or today's time for downloads is used up)
             AppLog.error(c, "Download", "could not start the downloads", t);
-            pauseWaiting("Android did not let the download start now. Open the app and press Resume.");
+            pauseWaiting("Android did not let it start.");
         }
     }
 
@@ -201,8 +201,8 @@ public final class DownloadService extends Service {
      * When the app is opened: the downloads that were going on when the app was closed (or the phone stopped it) go
      * on by themselves, from what they already have. Called while the app is on the screen, so Android lets it start.
      */
-    static void resumeStopped(Context c) {
-        boolean any = false;
+    static List<String> resumeStopped(Context c) {
+        List<String> titles = new ArrayList<String>();
         synchronized (JOBS) {
             for (Job j : JOBS) {
                 if (j.state == Job.PAUSED && j.stoppedByClose) {
@@ -211,13 +211,14 @@ public final class DownloadService extends Service {
                     j.error = "";
                     j.step = "Waiting";
                     QUEUE.add(j);
-                    any = true;
+                    titles.add(j.title);
                 }
             }
         }
-        if (!any) return;
+        if (titles.isEmpty()) return titles;
         changed(true);
         startService(c);
+        return titles;
     }
 
     static void cancel(Context c, Job j) {
@@ -348,7 +349,7 @@ public final class DownloadService extends Service {
                             return;
                         } catch (Throwable t) {
                             AppLog.error(DownloadService.this, "Download", "could not go on with the next download", t);
-                            pauseWaiting("Android did not let the download go on. Open the app and press Resume.");
+                            pauseWaiting("Android did not let it go on while the app was closed.");
                         }
                     }
                     stopForeground(true);
@@ -483,7 +484,8 @@ public final class DownloadService extends Service {
                     j.percent = -1;
                     continue;
                 }
-                if (!j.playlist || !hasFiles(tmp)) {
+                // a playlist goes on to the end: what it saved (or skipped as downloaded before) is kept, the rest is said
+                if (!j.playlist || (!hasFiles(tmp) && j.skipped == 0)) {
                     j.state = Job.FAILED;
                     if (j.error.length() == 0) j.error = Engine.plain(this, j.url, msg);
                     deleteAll(tmp);
@@ -529,7 +531,8 @@ public final class DownloadService extends Service {
         //noinspection ResultOfMethodCallIgnored
         infoFile(this, j).delete();
         if (j.skipped > 0) j.note = (j.skipped == 1 ? "1 video was" : j.skipped + " videos were")
-                + " already downloaded before with this same choice, so " + (j.skipped == 1 ? "it was" : "they were") + " skipped.";
+                + " already downloaded before with this same choice, so " + (j.skipped == 1 ? "it was" : "they were") + " skipped."
+                + " To get " + (j.skipped == 1 ? "it" : "them") + " again, choose another quality.";
         if (j.saved.isEmpty() && j.skipped > 0 && failedSaves == 0) {
             j.state = Job.DONE;                 // everything was downloaded before
         } else if (j.saved.isEmpty()) {
@@ -560,7 +563,7 @@ public final class DownloadService extends Service {
             j.speed = "";
             j.eta = -1;
         } else if (line.startsWith("[VideoConvertor]")) {
-            j.step = "Making the 3GP file. This takes a while";
+            j.step = "Making the " + j.choice.split(",")[0].trim() + " file. This takes a while";
             j.speed = "";
             j.eta = -1;
         } else if (line.startsWith("[EmbedThumbnail]")) {

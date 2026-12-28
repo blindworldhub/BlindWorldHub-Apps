@@ -2,7 +2,7 @@
 """Uses Smart Downloader on an Android emulator like a person would: waits until the engine is ready, shares a
 video link to the app, downloads it as video (MP4) and as MP3 audio, and checks the files in Download/Smart
 Downloader; then every other file type (M4A, AAC, OPUS, OGG, WAV, FLAC, MKV, MOV, AVI, 3GP). The sound of the MP3s is
-measured on the cloud computer (ffprobe): 192 kbps exactly, and the "70 kbps (average)" one near 70 kbps. Every control
+measured on the cloud computer (ffprobe): 192 kbps exactly, and the "70 kbps on average" one near 70 kbps. Every control
 on the screens must have a name a screen reader can say. On the 64-bit test phones, a TikTok and an Instagram link
 go to the second engine (the app's log must say so; the sites themselves may refuse cloud computers, which is only
 reported). Then tries a YouTube link (only reported: YouTube often blocks cloud computers).
@@ -194,18 +194,53 @@ def share(url):
         "--es", "android.intent.extra.TEXT", "'Watch this " + url + "'", "-n", PKG + "/.MainActivity")
 
 
+def become_root():
+    """Root on the test phone, to read the app's own log (the app itself is not changed). Restarting adb takes a
+    while on some emulators: it waits until adb answers as root and the phone says it has started."""
+    adb("root")
+    for _ in range(60):
+        time.sleep(2)
+        try:
+            if "uid=0" in adb("shell", "id", timeout=20) and adb("shell", "getprop", "sys.boot_completed", timeout=20).strip() == "1":
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+    print("adb did not come back as root; the app's log may be missing")
+    return False
+
+
+def open_app():
+    """Starts the app and waits until it is on the screen (tries again if the phone was not ready)."""
+    for i in range(6):
+        adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+        for _ in range(5):
+            time.sleep(2)
+            if any(n.get("package") == PKG for n in dump().iter("node")):
+                return True
+        print("the app is not on the screen yet (try %d)" % (i + 1))
+    return False
+
+
+def crash_report():
+    """What Android said about the app: crashes, refused libraries, the end of the app's log."""
+    lc = adb("logcat", "-d", "-t", "6000", timeout=60)
+    keep = [l for l in lc.splitlines() if PKG in l or "FATAL" in l or "AndroidRuntime" in l or "linker" in l.lower()]
+    print("---- logcat (the app, crashes, the linker): last %d lines" % min(80, len(keep)))
+    print("\n".join(keep[-80:]))
+    print("---- the app's log, last lines")
+    print("\n".join(app_log().splitlines()[-60:]))
+
+
 def main():
-    adb("root")                     # to read the app's own log (the test phones allow it); the app itself is not changed
-    time.sleep(3)
-    adb("wait-for-device")
+    become_root()
     adb("install", "-r", "-g", APK, check=True, timeout=300)
     if API >= 33:
         adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     if API < 29:
         adb("shell", "pm", "grant", PKG, "android.permission.WRITE_EXTERNAL_STORAGE")
     adb("logcat", "-c")
-    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
-    time.sleep(5)
+    if not open_app():
+        fails.append("the app did not come on the screen")
     shot("opened")
     t = wait_text(lambda s: s.startswith("Ready. Paste a link"), "the engine to be ready", 420)
     shot("ready")
@@ -225,6 +260,19 @@ def main():
     unlabeled("the choices after Find")
     tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice")
     tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button")
+    # the first download asks once to keep downloads going when the screen is off (a standard dialog)
+    t = wait_text(lambda s: s == "Keep downloads going", "the battery question", 20)
+    if t:
+        shot("battery-question")
+        r = dump()
+        have = [n.get("text") for n in r.iter("node") if n.get("class", "").endswith("Button")]
+        print("battery question buttons: %s" % have)
+        if "Allow" not in have or "No" not in have:
+            fails.append("the battery question does not have Allow and No: %s" % have)
+        unlabeled("the battery question")
+        tap(lambda n: n.get("text") == "No" and n.get("class", "").endswith("Button"), "No (battery question)")
+    elif API >= 23:
+        print("the battery question did not come (the emulator may already let the app run in the background)")
     t = wait_text(lambda s: s.startswith("Saved: clip") or s.startswith("Failed."), "the video to be saved", 300, scroll=True)
     shot("video-saved")
     ls = files()
@@ -252,13 +300,13 @@ def main():
         if not 189000 <= br <= 195000:
             fails.append("the 192 kbps MP3 measured %d bit/s" % br)
 
-    # 2b. MP3 70 kbps (average): LAME's average bit rate, since 70 is not one of MP3's fixed rates
+    # 2b. MP3 70 kbps on average: LAME's average bit rate, since 70 is not one of MP3's fixed rates
     before = names()
     for _ in range(4):
         swipe(up=False)
     tap(lambda n: n.get("text") == "Audio" and n.get("class", "").endswith("RadioButton"), "the Audio choice")
     tap(lambda n: n.get("text", "").startswith("MP3") and n.get("class", "").endswith("RadioButton"), "the MP3 file type")
-    tap(lambda n: n.get("text", "").startswith("70 kbps (average)"), "MP3 70 kbps (average)")
+    tap(lambda n: n.get("text", "").startswith("70 kbps on average"), "MP3 70 kbps on average")
     tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (MP3 70)")
     got = new_file(before, ["mp3"], 240)
     shot("mp3-70")
@@ -267,7 +315,7 @@ def main():
     else:
         info = probe(got)
         br = bitrate(info)
-        print("MP3 70 kbps (average): %s measured %d bit/s" % (got, br))
+        print("MP3 70 kbps on average: %s measured %d bit/s" % (got, br))
         if not 55000 <= br <= 90000:
             fails.append("the 70 kbps MP3 measured %d bit/s" % br)
 
@@ -305,6 +353,42 @@ def main():
             if want[0] not in fmt or not want[1] <= set(codecs):
                 fails.append("%s is not right: %s %s" % (typ, fmt, codecs))
 
+    # 3a. a playlist: a podcast-style feed of three (two clips and one missing file). It must go on after the missing
+    #     one and keep the two; after the list is cleared, the same choice again skips the two downloaded before.
+    feed = "http://10.0.2.2:8000/feed.xml?list=test"
+    for rnd in (1, 2):
+        for _ in range(4):
+            swipe(up=False)
+        share(feed)
+        t = wait_text(lambda s: s.startswith("Playlist with") or "did not work" in s or "not supported" in s,
+                      "the playlist to be found (%d)" % rnd, 180)
+        shot("playlist-found-%d" % rnd)
+        if not t or not t.startswith("Playlist with 3"):
+            fails.append("the playlist was not found (round %d): %s" % (rnd, t))
+            break
+        tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice (playlist)")
+        tap(lambda n: n.get("text") == "Download the playlist" and n.get("class", "").endswith("Button"), "Download the playlist")
+        if rnd == 1:
+            t = wait_text(lambda s: "files saved" in s or s.startswith("Failed."), "the playlist to be saved", 300, scroll=True)
+            shot("playlist-saved")
+            inside = adb("shell", "ls -1 '%sTest list/'" % FOLDER)
+            print("playlist, first time: %s | folder: %s" % (t, inside.split()))
+            if not t or not t.startswith("2 files saved") or "could not be downloaded" not in t:
+                fails.append("the playlist did not keep the two and go on after the missing one: %s" % t)
+            tap(lambda n: n.get("content-desc", "").startswith("Remove the finished downloads"), "Remove finished")
+        else:
+            r = dump()
+            if node(r, lambda n: n.get("text") == "Download again") is not None:
+                fails.append("the cleared list still knew the playlist")
+                tap(lambda n: n.get("text") == "Cancel", "Cancel")
+                break
+            t = wait_text(lambda s: s.startswith("Finished.") or "files saved" in s or s.startswith("Failed."),
+                          "the playlist the second time", 300, scroll=True)
+            shot("playlist-again")
+            print("playlist, second time: %s" % t)
+            if not t or "2 videos were already downloaded before" not in t:
+                fails.append("the second time, the two downloaded before were not skipped: %s" % t)
+
     # 3b. TikTok and Instagram: the second engine (only in the 64-bit test phones)
     if "x86_64" in adb("shell", "getprop", "ro.product.cpu.abi"):
         for site, link in (("TikTok", TIKTOK), ("Instagram", INSTAGRAM)):
@@ -332,8 +416,31 @@ def main():
                 print("%s download: %s" % (site, got or "NOT SAVED"))
                 if not got:
                     fails.append("%s was found but not saved" % site)
+                # MP3 needs FFmpeg (the first engine's) started by the second engine's yt-dlp: its libraries must load
+                before = names()
+                for _ in range(4):
+                    swipe(up=False)
+                tap(lambda n: n.get("text") == "Audio" and n.get("class", "").endswith("RadioButton"), "the Audio choice (%s)" % site)
+                tap(lambda n: n.get("text", "").startswith("MP3") and n.get("class", "").endswith("RadioButton"), "the MP3 file type (%s)" % site)
+                tap(lambda n: n.get("text", "").startswith("192 kbps"), "MP3 192 kbps (%s)" % site)
+                tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (%s MP3)" % site)
+                got = new_file(before, ["mp3"], 300)
+                shot(site.lower() + "-mp3")
+                print("%s MP3 (FFmpeg through the second engine): %s" % (site, got or "NOT SAVED"))
+                if not got:
+                    fails.append("%s MP3 was not made (FFmpeg through the second engine)" % site)
             else:
                 print("SITE RESULT (not a failure: sites may refuse cloud computers): %s %s" % (site, t))
+    else:
+        for _ in range(4):
+            swipe(up=False)
+        share(TIKTOK)
+        t = wait_text(lambda s: s.startswith("Found.") or s.endswith("file type") or "64-bit" in s or "did not work" in s,
+                      "TikTok on a 32-bit phone", 240)
+        shot("tiktok-32bit")
+        print("TikTok on a 32-bit phone (first engine only): %s" % t)
+        if t and not (t.startswith("Found.") or t.endswith("file type")) and "64-bit" not in t:
+            fails.append("TikTok failed on a 32-bit phone without the 64-bit sentence: %s" % t)
 
     # 4. YouTube (reported only)
     for _ in range(4):
@@ -348,6 +455,11 @@ def main():
 try:
     main()
 finally:
+    if fails:
+        try:
+            crash_report()
+        except Exception as e:
+            print("could not read the logs: %r" % e)
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
         f.write(adb("logcat", "-d", "-t", "4000", timeout=60))
     with open(os.path.join(OUT, "app-log.txt"), "w") as f:
