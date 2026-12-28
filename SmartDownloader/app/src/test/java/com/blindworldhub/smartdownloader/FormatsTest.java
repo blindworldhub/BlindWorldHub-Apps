@@ -147,7 +147,7 @@ public class FormatsTest {
 
     /** YouTube-like: several sounds (two M4A, three OPUS, a dubbed one), and 1080p at 60 and at 30 frames per second. */
     @Test
-    public void sixtyOnlyAsVp9() {
+    public void sixtyOnlyAsVp9() throws Exception {
         String j = "{\"_type\":\"video\",\"title\":\"V\",\"duration\":10,\"formats\":["
                 + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129},"
                 + "{\"format_id\":\"137\",\"ext\":\"mp4\",\"vcodec\":\"avc1.640028\",\"acodec\":\"none\",\"height\":1080,\"fps\":30,\"filesize\":5000000},"
