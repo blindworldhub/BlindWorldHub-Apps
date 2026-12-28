@@ -415,7 +415,12 @@ def main():
                 shot(site.lower() + "-saved")
                 print("%s download: %s" % (site, got or "NOT SAVED"))
                 if not got:
-                    fails.append("%s was found but not saved" % site)
+                    said = wait_text(lambda s: s.startswith("Failed.") or s.startswith("Saved:") or "percent" in s or s.startswith("Paused"),
+                                     "what the download list says (%s)" % site, 30, scroll=True)
+                    print("%s: the download list says: %s" % (site, said))
+                    log = app_log().splitlines()
+                    print("%s: the app's log, last lines:\n    %s" % (site, "\n    ".join(log[-25:])))
+                    fails.append("%s was found but not saved: %s" % (site, said))
                 # MP3 needs FFmpeg (the first engine's) started by the second engine's yt-dlp: its libraries must load
                 before = names()
                 for _ in range(4):
