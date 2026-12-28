@@ -13,4 +13,4 @@ jobs:
       - name: Emulator images for API 36 and 37
         run: |
           SM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
-          "$SM" --list 2>/dev/null | grep -E "system-images;android-(37|CANARY)" | sort -u; echo "lines with 37: $("$SM" --list 2>/dev/null | grep -c "android-37")"
+          "$SM" --list 2>/dev/null | grep -E "platforms;android-3[67]" | sort -u; echo "lines with 37: $("$SM" --list 2>/dev/null | grep -c "android-37")"
