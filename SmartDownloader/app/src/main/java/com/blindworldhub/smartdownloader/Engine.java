@@ -110,15 +110,14 @@ final class Engine {
         LOCK.writeLock().lock();
         try {
             // keep the working yt-dlp first: if the new one does not run on this phone, the app goes back to it
-            String oldTag = com.yausername.youtubedl_common.SharedPrefsHelper.get(c, "dlpVersion");
-            String oldName = com.yausername.youtubedl_common.SharedPrefsHelper.get(c, "dlpVersionName");
+            String oldTag = libraryPrefs(c).getString("dlpVersion", null);
+            String oldName = libraryPrefs(c).getString("dlpVersionName", null);
             boolean kept = copy(ytdlpFile(c), backupFile(c));
             YoutubeDL.UpdateStatus s = YoutubeDL.getInstance().updateYoutubeDL(c, YoutubeDL.UpdateChannel.STABLE.INSTANCE);
             Prefs.setEngineUpdated(c, System.currentTimeMillis());
             if (s == YoutubeDL.UpdateStatus.DONE && !selfTest(c)) {
                 if (kept && copy(backupFile(c), ytdlpFile(c))) {
-                    com.yausername.youtubedl_common.SharedPrefsHelper.update(c, "dlpVersion", oldTag);
-                    com.yausername.youtubedl_common.SharedPrefsHelper.update(c, "dlpVersionName", oldName);
+                    libraryPrefs(c).edit().putString("dlpVersion", oldTag).putString("dlpVersionName", oldName).apply();
                     AppLog.info(c, "Engine", "the new yt-dlp did not run here; went back to " + version(c));
                     return "A new download engine came out, but it did not work on this phone, so the app kept version " + version(c) + ".";
                 }
@@ -133,6 +132,15 @@ final class Engine {
         } finally {
             LOCK.writeLock().unlock();
         }
+    }
+
+    /**
+     * Where youtubedl-android itself keeps which yt-dlp it has (its SharedPrefsHelper: the file "youtubedl-android",
+     * keys dlpVersion and dlpVersionName; the helper is not visible to the app). After going back to the yt-dlp kept
+     * before, the library's record is put back too.
+     */
+    private static android.content.SharedPreferences libraryPrefs(Context c) {
+        return c.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE);
     }
 
     /** The new yt-dlp starts on this phone and says its version. */

@@ -38,6 +38,7 @@ echo "== the starter program"
 echo "== the libraries go next to the starter (the native library folder)"
 for so in libpython3.14.so libssl_python.so libcrypto_python.so libsqlite3_python.so; do cp -L "$P/lib/$so" "$OUT/$ABI/"; done
 cp -L "$TC/sysroot/usr/lib/$TRIPLE/libc++_shared.so" "$OUT/$ABI/"
+"$TC/bin/llvm-strip" --strip-unneeded "$OUT/$ABI/libc++_shared.so"      # the NDK's copy carries debug notes
 
 echo "== the packages (Android wheels from Flet's index; plain Python ones from PyPI)"
 pip download -q --no-deps --only-binary=:all: --platform "$PLAT" --python-version 3.14 --implementation cp \
