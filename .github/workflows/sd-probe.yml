@@ -1,4 +1,4 @@
-# Smart Downloader 1.1: one-time checks (no app is built here). Now: why Instagram audio fails to become MP3.
+# Smart Downloader 1.1: one-time checks (no app is built here). Now: is there an Android 17 (API 37) emulator image?
 name: Smart Downloader probe
 on:
   push:
@@ -8,32 +8,9 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.14' }
-      - name: Instagram reel, sound alone, with yt-dlp 2026.12.12 and curl_cffi (as the second engine has)
-        continue-on-error: true
+      - name: Emulator images for API 36 and 37
         run: |
-          sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
-          pip -q install "yt-dlp==2026.12.12" "curl_cffi==0.16.3" certifi mutagen
-          U=https://www.instagram.com/reel/Chunk8-jurw/
-          yt-dlp --no-warnings -F "$U" 2>&1 | tail -25
-          echo "== the info: sound formats"
-          yt-dlp --no-warnings -J "$U" > ig.json; python3 - <<'PY'
-          import json
-          j = json.load(open("ig.json"))
-          for f in j["formats"]:
-              print(f.get("format_id"), f.get("ext"), f.get("vcodec"), f.get("acodec"), f.get("abr"), f.get("tbr"), f.get("protocol"),
-                    f.get("filesize"), f.get("container"), (f.get("url") or "")[:60])
-          PY
-          echo "== -f ba/b"
-          yt-dlp --no-warnings -f "ba/b" -o "ig-ba.%(ext)s" "$U" 2>&1 | tail -5; ls -la ig-ba.* ; file ig-ba.*
-          for f in ig-ba.*; do echo "-- ffprobe $f"; ffprobe -v error -show_streams "$f" 2>&1 | grep -E "codec_name|codec_type|error|Invalid" ; echo "rc=$?"; done
-          echo "== MP3 192 as the app asks"
-          yt-dlp -v -f "ba/b" -x --audio-format mp3 --audio-quality 192K --embed-metadata -o "ig-mp3.%(ext)s" "$U" 2>&1 | grep -v "^\[debug\] \(Loaded\|Plugin\|Proxy\|Request Handlers\|Optional\|Python\|exe\|yt-dlp\|Encodings\|Command-line\|Portable\|Lazy\)" | tail -30
-          ls -la ig-mp3.* 2>&1
-      - name: The first bytes of what came
-        continue-on-error: true
-        run: |
-          ls -la ig* 2>&1; for f in ig-ba.*; do head -c 64 "$f" | xxd | head -4; done
+          SM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          "$SM" --list 2>/dev/null | grep -E "system-images;android-(36|37|CANARY|Baklava)" | sort -u | head -40
