@@ -265,12 +265,12 @@ def main():
     if t:
         shot("battery-question")
         r = dump()
-        have = [n.get("text") for n in r.iter("node") if n.get("class", "").endswith("Button")]
-        print("battery question buttons: %s" % have)
-        if "Allow" not in have or "No" not in have:
+        have = [n.get("text", "").lower() for n in r.iter("node") if n.get("class", "").endswith("Button")]
+        print("battery question buttons: %s" % have)      # older Android shows button words in capitals
+        if "allow" not in have or "no" not in have:
             fails.append("the battery question does not have Allow and No: %s" % have)
         unlabeled("the battery question")
-        tap(lambda n: n.get("text") == "No" and n.get("class", "").endswith("Button"), "No (battery question)")
+        tap(lambda n: n.get("text", "").lower() == "no" and n.get("class", "").endswith("Button"), "No (battery question)")
     elif API >= 23:
         print("the battery question did not come (the emulator may already let the app run in the background)")
     t = wait_text(lambda s: s.startswith("Saved: clip") or s.startswith("Failed."), "the video to be saved", 300, scroll=True)
@@ -410,8 +410,9 @@ def main():
                     fails.append("%s was found, but not with the second engine" % site)
                 before = names()
                 tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice (%s)" % site)
+                tap(lambda n: n.get("text", "").startswith("MP4") and n.get("class", "").endswith("RadioButton"), "the MP4 file type (%s)" % site)
                 tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (%s)" % site)
-                got = new_file(before, ["mp4", "mkv", "webm"], 300)
+                got = new_file(before, ["mp4"], 300)
                 shot(site.lower() + "-saved")
                 print("%s download: %s" % (site, got or "NOT SAVED"))
                 if not got:
@@ -433,7 +434,12 @@ def main():
                 shot(site.lower() + "-mp3")
                 print("%s MP3 (FFmpeg through the second engine): %s" % (site, got or "NOT SAVED"))
                 if not got:
-                    fails.append("%s MP3 was not made (FFmpeg through the second engine)" % site)
+                    # the Instagram reel of the test has no sound at all (yt-dlp itself lists only pictures for it):
+                    # then the app must say so, in plain words
+                    nosound = wait_text(lambda s: "No sound was found in this video" in s, "the no-sound message (%s)" % site, 60, scroll=True)
+                    print("%s: %s" % (site, nosound or "no message about the sound"))
+                    if not nosound:
+                        fails.append("%s MP3 was not made, and the app did not say it has no sound" % site)
             else:
                 print("SITE RESULT (not a failure: sites may refuse cloud computers): %s %s" % (site, t))
     else:

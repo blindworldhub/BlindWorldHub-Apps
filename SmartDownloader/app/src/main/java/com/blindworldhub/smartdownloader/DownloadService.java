@@ -461,7 +461,9 @@ public final class DownloadService extends Service {
             } catch (Throwable t) {
                 if (j.state == Job.PAUSED) return;                                  // Resume goes on from here
                 if (j.state == Job.CANCELLED) { deleteAll(tmp); return; }
-                if (useInfo && j.state == Job.RUNNING) {
+                // a video without sound cannot become audio: asking the site again or leaving out extras cannot help
+                boolean noSound = String.valueOf(t.getMessage()).toLowerCase(Locale.US).contains("unable to obtain file audio codec");
+                if (useInfo && j.state == Job.RUNNING && !noSound) {
                     // the facts Find got did not work now (too old, or the site's link was slow or refused): the site
                     // is asked again, and the download goes on from the part it already has
                     AppLog.info(this, "Download", (j.slowRestart ? "too slow with the saved facts" : "the saved facts did not work: "
@@ -477,7 +479,7 @@ public final class DownloadService extends Service {
                 String low = msg.toLowerCase(Locale.US);
                 boolean extrasFailed = low.contains("postprocess") || low.contains("thumbnail") || low.contains("subtitle")
                         || low.contains("metadata") || low.contains("conversion failed");
-                if (attempt == 0 && hasExtras(args) && extrasFailed && !low.contains("no space left")) {
+                if (attempt == 0 && hasExtras(args) && extrasFailed && !noSound && !low.contains("no space left")) {
                     // the cover picture or the subtitles did not work: the file itself is downloaded again without them
                     args = withoutExtras(args);
                     j.note = low.contains("subtitle") ? "The subtitles could not be saved." : "The cover picture could not be added.";

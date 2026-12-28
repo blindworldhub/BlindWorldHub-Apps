@@ -391,6 +391,9 @@ final class Engine {
             return "This site asked to sign in to show this video. If it is a public video, wait a little and try again. "
                     + "For Instagram and Facebook you can also sign in: press Menu, then Sign in to Instagram or Sign in to Facebook, and try again.";
         if (low.contains("private video")) return "This video is private, so it cannot be downloaded.";
+        // yt-dlp found no sound to turn into audio (a video without sound, like some Instagram reels)
+        if (low.contains("unable to obtain file audio codec"))
+            return "No sound was found in this video, so an audio file cannot be made from it. Choose Video instead.";
         if (low.contains("members-only") || low.contains("join this channel")) return "This video is only for the channel's members.";
         if (low.contains("age") && low.contains("confirm your age")) return "YouTube allows this video only to signed-in adults, so it cannot be downloaded here.";
         if (low.contains("video unavailable") || low.contains("has been removed") || low.contains("not available"))
