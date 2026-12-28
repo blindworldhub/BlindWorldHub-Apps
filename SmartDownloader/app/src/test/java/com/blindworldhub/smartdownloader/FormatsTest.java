@@ -146,6 +146,18 @@ public class FormatsTest {
     }
 
     /** YouTube-like: several sounds (two M4A, three OPUS, a dubbed one), and 1080p at 60 and at 30 frames per second. */
+    @Test
+    public void sixtyOnlyAsVp9() {
+        String j = "{\"_type\":\"video\",\"title\":\"V\",\"duration\":10,\"formats\":["
+                + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129},"
+                + "{\"format_id\":\"137\",\"ext\":\"mp4\",\"vcodec\":\"avc1.640028\",\"acodec\":\"none\",\"height\":1080,\"fps\":30,\"filesize\":5000000},"
+                + "{\"format_id\":\"303\",\"ext\":\"webm\",\"vcodec\":\"vp9\",\"acodec\":\"none\",\"height\":1080,\"fps\":60,\"filesize\":6000000}]}";
+        Formats.Media m = Formats.parse(j);
+        List<String> mp4 = labels(m.video.get("MP4"));
+        assertTrue(mp4.get(0), mp4.get(0).startsWith("1080p (Full HD), 60 frames per second, about"));
+        assertTrue(mp4.get(1), mp4.get(1).startsWith("1080p (Full HD), 30 frames per second, H.264, plays on every phone"));
+    }
+
     private static final String RICH = "{\"_type\":\"video\",\"title\":\"Rich\",\"duration\":100,\"formats\":["
             + "{\"format_id\":\"139\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.5\",\"abr\":48.8,\"language_preference\":10},"
             + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"language_preference\":10},"
@@ -180,6 +192,7 @@ public class FormatsTest {
         assertTrue(mp4.get(2), mp4.get(2).startsWith("1080p (Full HD), 30 frames per second, H.264, plays on every phone"));
         assertTrue(m.video.get("MP4").get(2).args.get(1).startsWith("bv*[height=1080][fps<=31][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"));
         assertEquals("1080-30", m.video.get("MP4").get(2).key);
+        assertTrue(m.video.get("MP4").get(1).args.get(1).startsWith("bv*[height=1080][fps>31][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"));
         assertTrue(m.video.get("MOV").get(1).args.containsAll(Arrays.asList("--remux-video", "mov")));
         assertTrue(m.video.get("AVI").get(0).args.contains("avi"));
     }

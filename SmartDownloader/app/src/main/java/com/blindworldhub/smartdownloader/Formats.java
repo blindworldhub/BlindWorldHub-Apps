@@ -98,7 +98,8 @@ final class Formats {
     /** One height: the best sizes (all frames per second, and 30 or less), and which kinds of picture it has. */
     private static final class Height {
         long mp4, webm, any, mp4Low, webmLow, anyLow;       // ...Low: 30 frames per second or less
-        boolean avc, av1, fast, slow;                       // H.264 or AV1 in MP4; more than 30, or 30 or less, per second
+        boolean fast, slow;                                 // more than 30, or 30 or less, frames per second
+        boolean avcFast, avcSlow, av1Fast, av1Slow;         // H.264 or AV1 in MP4, at each of those
         int maxFps;
     }
 
@@ -157,8 +158,8 @@ final class Formats {
             if ("mp4".equals(ext)) {
                 s.mp4 = Math.max(s.mp4, size);
                 if (low) s.mp4Low = Math.max(s.mp4Low, size);
-                if (v.startsWith("avc1")) s.avc = true;
-                if (v.startsWith("av01")) s.av1 = true;
+                if (v.startsWith("avc1")) { if (low) s.avcSlow = true; else s.avcFast = true; }
+                if (v.startsWith("av01")) { if (low) s.av1Slow = true; else s.av1Fast = true; }
             }
             if ("webm".equals(ext)) { s.webm = Math.max(s.webm, size); if (low) s.webmLow = Math.max(s.webmLow, size); }
             s.any = Math.max(s.any, size);
@@ -186,15 +187,18 @@ final class Formats {
             boolean both = s.fast && s.slow;
             String fpsWord = s.fast ? ", " + s.maxFps + " frames per second" : "";
             long v = s.mp4 > 0 ? s.mp4 : s.any;
-            String kind = s.avc ? ", H.264, plays on every phone" : s.av1 ? ", AV1, may not play on older phones" : "";
+            // the kind of picture is said for the frames per second this choice takes (the same choice the selector makes)
+            String kind = s.fast ? kind(s.avcFast, s.av1Fast) : kind(s.avcSlow, s.av1Slow);
+            String kindLow = kind(s.avcSlow, s.av1Slow);
+            String sel = mp4Format(h, s.fast ? "[fps>31]" : "");
             mp4.add(new Option("MP4", "" + h, quality(h) + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
-                    "-f", mp4Format(h, ""), MERGE, "mp4"));
+                    "-f", sel, MERGE, "mp4"));
             mkv.add(new Option("MKV", "" + h, quality(h) + fpsWord + about(s.any > 0 ? s.any + f.anyAudio : 0) + kbps(f.anyKbps), false,
                     s.any > 0 ? s.any + f.anyAudio : 0,
                     "-f", "bv*[height=" + h + "]+ba/b[height=" + h + "]/bv*[height<=" + h + "]+ba/b",
                     MERGE, "mkv", "--remux-video", "mkv"));
             mov.add(new Option("MOV", "" + h, quality(h) + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
-                    "-f", mp4Format(h, ""), MERGE, "mp4", "--remux-video", "mov"));
+                    "-f", sel, MERGE, "mp4", "--remux-video", "mov"));
             if (h <= 1080) avi.add(avi(h, quality(h), v > 0 ? v + sound : 0));
             if (s.webm > 0 && f.webmAudio) {
                 long ws = s.webm + (f.opus > 0 ? f.opus : f.anyAudio);
@@ -204,13 +208,13 @@ final class Formats {
             if (both) {
                 // the same height at 30 frames per second or less: a smaller file, and easier for old phones
                 long lv = s.mp4Low > 0 ? s.mp4Low : s.anyLow;
-                mp4.add(new Option("MP4", h + "-30", quality(h) + ", 30 frames per second" + kind + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                mp4.add(new Option("MP4", h + "-30", quality(h) + ", 30 frames per second" + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4"));
                 mkv.add(new Option("MKV", h + "-30", quality(h) + ", 30 frames per second" + about(s.anyLow > 0 ? s.anyLow + f.anyAudio : 0) + kbps(f.anyKbps),
                         false, s.anyLow > 0 ? s.anyLow + f.anyAudio : 0,
                         "-f", "bv*[height=" + h + "][fps<=31]+ba/bv*[height=" + h + "]+ba/b[height=" + h + "]/bv*[height<=" + h + "]+ba/b",
                         MERGE, "mkv", "--remux-video", "mkv"));
-                mov.add(new Option("MOV", h + "-30", quality(h) + ", 30 frames per second" + kind + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                mov.add(new Option("MOV", h + "-30", quality(h) + ", 30 frames per second" + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4", "--remux-video", "mov"));
                 if (s.webmLow > 0 && f.webmAudio) {
                     long ws = s.webmLow + (f.opus > 0 ? f.opus : f.anyAudio);
@@ -237,6 +241,10 @@ final class Formats {
     }
 
     /** MP4 of one height: H.264 first (it plays on every phone), then any MP4, then anything joined into MP4. */
+    private static String kind(boolean avc, boolean av1) {
+        return avc ? ", H.264, plays on every phone" : av1 ? ", AV1, may not play on older phones" : "";
+    }
+
     private static String mp4Format(int h, String fps) {
         String hh = "[height=" + h + "]" + fps;
         return "bv*" + hh + "[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*" + hh + "[ext=mp4]+ba[ext=m4a]/bv*" + hh + "+ba/b[height=" + h + "]"
