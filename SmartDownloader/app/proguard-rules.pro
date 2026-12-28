@@ -11,3 +11,14 @@
 -dontwarn org.apache.commons.**
 -dontwarn java.beans.**
 -dontwarn org.w3c.dom.bootstrap.**
+
+# NewPipeExtractor (YouTube's backup): it runs YouTube's JavaScript with Rhino, which finds classes by name, and
+# protobuf-lite reads its fields by name: all kept as they are
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+-dontwarn javax.annotation.**

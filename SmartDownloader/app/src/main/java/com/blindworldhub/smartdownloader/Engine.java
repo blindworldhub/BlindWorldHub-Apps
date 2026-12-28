@@ -226,7 +226,7 @@ final class Engine {
             } catch (Throwable t) {
                 second = t;
                 // its answer stands when it really ran (the first engine would only say less); else the first one tries
-                if (Engine2.isReady()) throw new Exception(t.getMessage(), t);
+                if (Engine2.isReady()) throw t instanceof Exception ? (Exception) t : new Exception(t.getMessage(), t);
                 AppLog.info(c, "Engine", "the second engine is not ready (" + firstLine(t.getMessage()) + "); trying the first");
             }
         }
@@ -256,7 +256,17 @@ final class Engine {
             }
         }
         long t1 = System.currentTimeMillis();
-        String out = info(c, url, playlist, null);
+        String out;
+        try {
+            out = info(c, url, playlist, null);
+        } catch (Exception e) {
+            // one YouTube video that yt-dlp could not get: NewPipe's way is tried as a backup (NewPipeBackup)
+            if (!playlist && Formats.isYouTube(url)) {
+                String backup = NewPipeBackup.infoOrNull(c, url, e);
+                if (backup != null) return backup;
+            }
+            throw e;
+        }
         AppLog.info(c, "Engine", "found in " + (System.currentTimeMillis() - t1) + " ms");
         return out;
     }

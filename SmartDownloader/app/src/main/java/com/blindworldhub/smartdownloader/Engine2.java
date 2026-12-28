@@ -115,9 +115,7 @@ final class Engine2 {
             }
             if (v == null) throw new Exception("yt-dlp did not start");
             // the browser look must really work here: curl_cffi is listed as a source, not as "(unavailable)"
-            String targets = run(c, Collections.singletonList("--list-impersonate-targets"), null, null);
-            if (!Pattern.compile("(?m)\\bcurl_cffi\\s*$").matcher(targets).find())
-                throw new Exception("curl_cffi does not work here: " + Engine.firstLine(targets.replace('\n', ' ')));
+            if (!curlCffiWorks(c)) throw new Exception("curl_cffi does not work here");
             AppLog.info(c, "Engine2", "ready, yt-dlp " + v + ", curl_cffi works");
             write(checked, want + "|" + ytdlp(c).length() + ":" + ytdlp(c).lastModified());
             ready = true;
@@ -126,6 +124,19 @@ final class Engine2 {
         } catch (Throwable t) {
             failed = String.valueOf(t.getMessage());
             AppLog.error(c, "Engine2", "could not get ready", t);
+            return false;
+        }
+    }
+
+    /** yt-dlp lists curl_cffi as a working source of the browser look (not as "unavailable"). */
+    private static boolean curlCffiWorks(Context c) {
+        try {
+            String targets = run(c, Collections.singletonList("--list-impersonate-targets"), null, null);
+            boolean ok = Pattern.compile("(?m)\\bcurl_cffi\\s*$").matcher(targets).find();
+            if (!ok) AppLog.info(c, "Engine2", "curl_cffi is not listed as working: " + Engine.firstLine(targets.replace('\n', ' ')));
+            return ok;
+        } catch (Throwable t) {
+            AppLog.info(c, "Engine2", "the browser-look check did not run: " + Engine.firstLine(t.getMessage()));
             return false;
         }
     }
@@ -188,6 +199,7 @@ final class Engine2 {
         cmd.add("-X");
         cmd.add("utf8");
         cmd.add(ytdlp(c).getAbsolutePath());
+        cmd.add("--ignore-config");                 // only the options the app gives, never a settings file
         boolean check = args.size() == 1 && args.get(0).startsWith("--") && (args.get(0).equals("--version")
                 || args.get(0).equals("--list-impersonate-targets"));
         if (!check) {
@@ -240,7 +252,8 @@ final class Engine2 {
         }
         boolean stopped = id != null && STOPPED.remove(id);
         if (stopped) throw new Stopped();
-        if (code != 0) throw new Exception(err.length() > 0 ? err.toString() : out.toString());
+        // the error is yt-dlp's last words (its stderr), never what it printed as facts (links, headers)
+        if (code != 0) throw new Exception(err.length() > 0 ? tail(err.toString(), 4000) : "yt-dlp stopped (code " + code + ")");
         return out.toString();
     }
 
@@ -295,14 +308,30 @@ final class Engine2 {
         File tmp = new File(c.getCacheDir(), "yt-dlp-engine2.new");
         LOCK.writeLock().lock();
         try {
-            fetch("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp", tmp);
+            // the newest release by its name, then its file and yt-dlp's own list of SHA-256 sums for that release:
+            // the file is kept only when its sum is the one in the list (a broken or swapped download is never run)
+            String tag = latestTag();
+            String base = "https://github.com/yt-dlp/yt-dlp/releases/download/" + tag + "/";
+            File sums = new File(c.getCacheDir(), "yt-dlp-engine2.sums");
+            try {
+                fetch(base + "SHA2-256SUMS", sums, 64 * 1024);
+                String want = sumFor(read(sums, 64 * 1024), "yt-dlp");
+                if (want == null) throw new Exception("no sum for yt-dlp in the release " + tag);
+                fetch(base + "yt-dlp", tmp, 40L * 1024 * 1024);
+                String got = sha256(tmp);
+                if (!want.equalsIgnoreCase(got)) throw new Exception("the download is not yt-dlp's file for " + tag + " (sha256 " + got + ")");
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                sums.delete();
+            }
             if (tmp.length() < 500000) throw new Exception("the file is too small: " + tmp.length());
             if (sameFile(tmp, ytdlp(c))) return "already the newest";
             copy(ytdlp(c), ytdlpBackup(c));
             copy(tmp, ytdlp(c));
             String v;
             try { v = run(c, Collections.singletonList("--version"), null, null).trim(); } catch (Throwable t) { v = "failed: " + t.getMessage(); }
-            if (!v.matches("\\d{4}\\.\\d{2}\\.\\d{2}.*")) {
+            boolean browserLook = v.matches("\\d{4}\\.\\d{2}\\.\\d{2}.*") && curlCffiWorks(c);
+            if (!browserLook) {
                 copy(ytdlpBackup(c), ytdlp(c));
                 AppLog.info(c, "Engine2", "the new yt-dlp did not run here (" + Engine.firstLine(v) + "); kept the one before");
                 return "kept the one before";
@@ -326,9 +355,67 @@ final class Engine2 {
 
     // ------------------------------------------------------------------------------------------------ files
 
+    private static String tail(String s, int most) { return s.length() <= most ? s : s.substring(s.length() - most); }
+
+    /** The name of yt-dlp's newest release: GitHub sends ".../releases/latest" on to ".../releases/tag/NAME". */
+    private static String latestTag() throws Exception {
+        java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("https://github.com/yt-dlp/yt-dlp/releases/latest").openConnection();
+        h.setConnectTimeout(15000);
+        h.setReadTimeout(30000);
+        h.setInstanceFollowRedirects(false);
+        h.setRequestProperty("User-Agent", Server.UA);
+        try {
+            int code = h.getResponseCode();
+            String to = h.getHeaderField("Location");
+            Matcher m = Pattern.compile("^https://github\\.com/yt-dlp/yt-dlp/releases/tag/([A-Za-z0-9._-]{1,40})$").matcher(to == null ? "" : to);
+            if (code / 100 != 3 || !m.find()) throw new Exception("no newest release name (http " + code + ")");
+            return m.group(1);
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    /** The SHA-256 a "SHA2-256SUMS" list gives for one file name ("<sum>  <name>" lines), or null. */
+    static String sumFor(String list, String name) {
+        for (String line : list.split("\n")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length == 2 && p[1].equals(name) && p[0].matches("[0-9a-fA-F]{64}")) return p[0];
+        }
+        return null;
+    }
+
+    private static String sha256(File f) throws Exception {
+        java.security.MessageDigest d = java.security.MessageDigest.getInstance("SHA-256");
+        InputStream in = new FileInputStream(f);
+        try { byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) d.update(b, 0, n); } finally { in.close(); }
+        StringBuilder x = new StringBuilder();
+        for (byte b : d.digest()) x.append(String.format(Locale.US, "%02x", b));
+        return x.toString();
+    }
+
+    private static String read(File f, int most) throws Exception {
+        byte[] b = new byte[(int) Math.min(f.length(), most)];
+        InputStream in = new FileInputStream(f);
+        try { int got = 0, n; while (got < b.length && (n = in.read(b, got, b.length - got)) > 0) got += n; } finally { in.close(); }
+        return new String(b, StandardCharsets.UTF_8);
+    }
+
+    /** Only GitHub's own addresses (the release page and its file servers). */
+    private static boolean github(String url) {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            String host = u.getHost().toLowerCase(Locale.US);
+            return "https".equals(u.getProtocol()) && (host.equals("github.com") || host.endsWith(".github.com")
+                    || host.endsWith(".githubusercontent.com"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Downloads a file (GitHub sends it on to its file server; HTTPS all the way). */
-    private static void fetch(String url, File to) throws Exception {
+    private static void fetch(String url, File to, long most) throws Exception {
         for (int hop = 0; hop < 5; hop++) {
+            if (!github(url)) throw new Exception("not a GitHub address: " + url);
             java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
             h.setConnectTimeout(15000);
             h.setReadTimeout(30000);
@@ -338,14 +425,26 @@ final class Engine2 {
                 int code = h.getResponseCode();
                 if (code / 100 == 3) {
                     String next = h.getHeaderField("Location");
-                    if (next == null || !next.startsWith("https://")) throw new Exception("bad redirect");
+                    if (next == null || !github(next)) throw new Exception("a redirect away from GitHub");
                     url = next;
                     continue;
                 }
                 if (code != 200) throw new Exception("http " + code);
+                long length = h.getContentLength();
+                if (length > most) throw new Exception("the file is too big: " + length);
                 InputStream in = h.getInputStream();
                 OutputStream out = new FileOutputStream(to);
-                try { byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) out.write(b, 0, n); } finally { in.close(); out.close(); }
+                long total = 0;
+                try {
+                    byte[] b = new byte[65536];
+                    int n;
+                    while ((n = in.read(b)) > 0) {
+                        total += n;
+                        if (total > most) throw new Exception("the file is too big");
+                        out.write(b, 0, n);
+                    }
+                } finally { in.close(); out.close(); }
+                if (length >= 0 && total != length) throw new Exception("the download stopped early: " + total + " of " + length);
                 return;
             } finally {
                 h.disconnect();

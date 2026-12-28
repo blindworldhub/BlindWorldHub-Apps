@@ -403,6 +403,21 @@ public final class DownloadService extends Service {
         return new File(d, Integer.toHexString(j.choice.hashCode()) + ".txt");
     }
 
+    /** Keeps facts (yt-dlp's JSON) for this download, as Find does. */
+    private boolean writeInfo(Job j, String json) {
+        try {
+            File f = infoFile(this, j);
+            //noinspection ResultOfMethodCallIgnored
+            f.getParentFile().mkdirs();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            try { out.write(json.getBytes("UTF-8")); } finally { out.close(); }
+            return true;
+        } catch (Throwable e) {
+            AppLog.error(this, "Download", "could not keep the backup's facts", e);
+            return false;
+        }
+    }
+
     private YoutubeDLRequest request(Job j, File tmp, List<String> args, boolean useInfo) {
         YoutubeDLRequest r = useInfo ? new YoutubeDLRequest(java.util.Collections.<String>emptyList()) : new YoutubeDLRequest(j.url);
         if (useInfo) r.addOption("--load-info-json", infoFile(this, j).getAbsolutePath());
@@ -446,6 +461,7 @@ public final class DownloadService extends Service {
         tmp.mkdirs();                          // what a paused download already has stays here
         List<String> args = j.args;
         boolean useInfo = canUseInfo(j);
+        boolean backupTried = false;            // NewPipe (YouTube's backup) asked once for fresh links
         if (useInfo) AppLog.info(this, "Download", "using the facts Find got (the site is not asked again)");
         j.skipped = 0;
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -473,6 +489,18 @@ public final class DownloadService extends Service {
                     attempt--;
                     j.percent = -1;
                     continue;
+                }
+                if (!backupTried && !noSound && !j.playlist && Formats.isYouTube(j.url) && j.state == Job.RUNNING) {
+                    // one YouTube video that yt-dlp could not download: NewPipe's links are tried once (NewPipeBackup)
+                    backupTried = true;
+                    String fresh = NewPipeBackup.infoOrNull(this, j.url, t);
+                    if (fresh != null && writeInfo(j, fresh)) {
+                        AppLog.info(this, "Download", "trying the backup's links");
+                        useInfo = true;
+                        attempt--;
+                        j.percent = -1;
+                        continue;
+                    }
                 }
                 String msg = String.valueOf(t.getMessage());
                 j.errorDetail = msg.length() > 6000 ? msg.substring(msg.length() - 6000) : msg;

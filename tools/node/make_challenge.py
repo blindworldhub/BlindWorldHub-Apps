@@ -49,7 +49,7 @@ def main():
     with open(os.path.join(out, "solve-first.js"), "w", encoding="utf-8") as f:
         f.write(first)
     # the cloud computer's own Node.js: the script must give the right answers, and gives the prepared player
-    r = subprocess.run(["node", "-"], input=first, capture_output=True, text=True, timeout=300)
+    r = subprocess.run(["node", "--permission", "-"], input=first, capture_output=True, text=True, timeout=300)
     if r.returncode:
         sys.exit("node on the cloud computer could not run the script: " + r.stderr[-2000:])
     res = json.loads(r.stdout)

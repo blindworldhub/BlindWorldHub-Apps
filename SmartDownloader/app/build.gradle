@@ -36,6 +36,8 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+        // NewPipeExtractor uses newer Java parts than older Android has (as the NewPipe app does)
+        coreLibraryDesugaringEnabled true
     }
 
     sourceSets {
@@ -71,6 +73,9 @@ dependencies {
     implementation "io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl"
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
     implementation 'androidx.core:core:1.13.1'
+    // YouTube's backup (NewPipeBackup): the NewPipe app's library, the release of 19 Dec 2026
+    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.2'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }

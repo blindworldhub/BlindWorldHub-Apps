@@ -20,15 +20,20 @@ on:
       - '.github/workflows/smart-downloader.yml'
   workflow_dispatch:
 
+# read-only for the build and the tests; only the publishing job below may write (a release)
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -62,7 +67,21 @@ jobs:
         run: |
           set -o pipefail
           gradle -p SmartDownloader --no-daemon assembleRelease -PwithX86 2>&1 | tee build.log
+      - name: If the shrinker stopped, the rules it asks for
+        if: failure()
+        run: cat SmartDownloader/app/build/outputs/mapping/release/missing_rules.txt 2>/dev/null || echo "no missing_rules.txt"
+      - name: FFmpeg's WebP libraries made for 16 KB pages (Termux's libwebp), for the 64-bit kinds (no secrets here)
+        shell: bash
+        run: |
+          set -eo pipefail
+          APK=SmartDownloader/app/build/outputs/apk/release/app-release-unsigned.apk
+          [ -f "$APK" ] || APK=$(ls SmartDownloader/app/build/outputs/apk/release/*.apk | head -1)
+          for P in "arm64-v8a aarch64" "x86_64 x86_64"; do set -- $P
+            python3 tools/termux_get.py "$2" "$RUNNER_TEMP/webp-$2" libwebp
+            python3 tools/ffmpeg16k/swap_webp.py "$APK" "$1" "$RUNNER_TEMP/webp-$2/libwebp.deb"
+          done
       - name: Sign, and make the phone copy
+        id: sign
         shell: bash
         env:
           SD_KEYSTORE_B64: ${{ secrets.SD_KEYSTORE_B64 }}
@@ -73,15 +92,11 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           APK=SmartDownloader/app/build/outputs/apk/release/app-release-unsigned.apk
           [ -f "$APK" ] || APK=$(ls SmartDownloader/app/build/outputs/apk/release/*.apk | head -1)
-          # FFmpeg's WebP libraries made for 16 KB pages (Termux's libwebp), for the 64-bit kinds
-          for P in "arm64-v8a aarch64" "x86_64 x86_64"; do set -- $P
-            python3 tools/termux_get.py "$2" "$RUNNER_TEMP/webp-$2" libwebp
-            python3 tools/ffmpeg16k/swap_webp.py "$APK" "$1" "$RUNNER_TEMP/webp-$2/libwebp.deb"
-          done
+          trap 'rm -f "$RUNNER_TEMP/key.jks"' EXIT          # the key file never stays, even when a step fails
           if [ -n "$SD_KEYSTORE_B64" ] && [ -n "$SD_STORE_PASSWORD" ] && [ -n "$SD_KEY_ALIAS" ]; then
             echo "$SD_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key.jks"
             NAME="Smart Downloader.apk"
-            echo "SIGNED=1" >> "$GITHUB_ENV"
+            echo "signed=1" >> "$GITHUB_OUTPUT"
             echo "Signing with the Smart Downloader key from the secrets."
           else
             export SD_STORE_PASSWORD="test-only-$GITHUB_RUN_ID" SD_KEY_ALIAS=test
@@ -139,15 +154,6 @@ jobs:
           echo "16 KB check: $n programs and libraries looked at"; [ "$bad" = 0 ] || exit 1
           if unzip -l "out/$NAME" | grep -q "lib/x86"; then echo "x86 parts left in the phone copy"; exit 1; fi
           ls -la out test
-      - name: Publish on the Releases page (a pre-release, only when signed with the real key, only from main)
-        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          V=$(grep -oP "versionName '\K[^']+" SmartDownloader/app/build.gradle)
-          TAG="smart-downloader-$V-build$GITHUB_RUN_NUMBER"
-          gh release create "$TAG" "out/Smart Downloader.apk" --repo "$GITHUB_REPOSITORY" --prerelease \
-            --title "Smart Downloader $V (build $GITHUB_RUN_NUMBER)" --notes "Built from $GITHUB_SHA."
       - uses: actions/upload-artifact@v5
         with:
           name: smart-downloader-apk
@@ -207,6 +213,8 @@ jobs:
             target: google_apis
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
           name: smart-downloader-test-apk
@@ -259,3 +267,28 @@ jobs:
           name: smart-downloader-test-api${{ matrix.api }}-${{ matrix.target }}
           path: results
           retention-days: 7
+
+  publish:
+    # a pre-release on the Releases page: only after every emulator test passed, only from main, only with the real key
+    needs: [build, emulator]
+    if: needs.build.outputs.signed == '1' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: smart-downloader-apk
+          path: out
+      - name: Publish on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP "versionName '\K[^']+" SmartDownloader/app/build.gradle)
+          TAG="smart-downloader-$V-build$GITHUB_RUN_NUMBER"
+          gh release create "$TAG" "out/Smart Downloader.apk" --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Smart Downloader $V (build $GITHUB_RUN_NUMBER)" --notes "Built from $GITHUB_SHA."

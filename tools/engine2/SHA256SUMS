@@ -1,0 +1,16 @@
+# Smart Downloader, second engine: the SHA-256 of every file build.sh downloads. The build stops if one differs.
+# Taken from two separate builds on 28 Dec 2026 (the same in both); yt-dlp's is also checked against yt-dlp's own
+# SHA2-256SUMS of its release at build time. To change a version, change it in build.sh and its line here.
+7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4  python-3.14.11-aarch64-linux-android.tar.gz
+01b813a6500a0408a5294883dec293ccd8aff1c8a906e4701aa097176c4b0cd0  python-3.14.11-x86_64-linux-android.tar.gz
+cc384b01f5b5d26d337b3a6a277f57fa0fdfa33877e3cdc5435a02744b850570  brotli-1.2.1-1-cp314-cp314-android_24_arm64_v8a.whl
+bd90bb05a7dbbd1a4db53575be43397b3e7f53bd5dea86ff0ea148f2cd530bb2  brotli-1.2.1-1-cp314-cp314-android_24_x86_64.whl
+99818f1c9eb401606b689858fee6d39fd8028628211f6bc7be551bbffa6a3585  cffi-2.1.1-1-cp314-cp314-android_24_arm64_v8a.whl
+275e314ac53a3894b702c3736c6bdb5d32e67bb934a5f0d3965a37f4dd5b4684  cffi-2.1.1-1-cp314-cp314-android_24_x86_64.whl
+319307e026850599a19bbc853986037d93603179c161df25e54eff235a138416  curl_cffi-0.16.3-1-cp314-cp314-android_24_arm64_v8a.whl
+f855b7e015586a3a51b057d49e1eda1a0572fd058656356e59b29103d74dba13  curl_cffi-0.16.3-1-cp314-cp314-android_24_x86_64.whl
+eb4166c6b9df96121af44182c16b67af26e0f0320f30659d1222a122bf8b2c0d  pycryptodomex-3.24.2-1-cp314-cp314-android_24_arm64_v8a.whl
+2f638df0e21d032bf1c1e31b8222c5ddb2c21d3d57f39c583ca4d81ab1f7a6a5  pycryptodomex-3.24.2-1-cp314-cp314-android_24_x86_64.whl
+7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f  certifi-2026.11.20-py3-none-any.whl
+4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7  mutagen-1.48.1-py3-none-any.whl
+64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf  yt-dlp-2026.12.12

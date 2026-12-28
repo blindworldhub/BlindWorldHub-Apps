@@ -10,6 +10,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor (YouTube's backup), its parts and its nanojson are built by JitPack: only TeamNewPipe's
+        maven {
+            url 'https://jitpack.io'
+            content { includeGroupByRegex 'com\\.github\\.TeamNewPipe(\\..*)?' }
+        }
     }
 }
 rootProject.name = "SmartDownloader"
