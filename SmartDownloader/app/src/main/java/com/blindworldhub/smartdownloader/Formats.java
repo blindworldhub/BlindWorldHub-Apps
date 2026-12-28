@@ -101,6 +101,7 @@ final class Formats {
         boolean fast, slow;                                 // more than 30, or 30 or less, frames per second
         boolean avcFast, avcSlow, av1Fast, av1Slow;         // H.264 or AV1 in MP4, at each of those
         int maxFps, lowFps;                                 // the most frames per second, and the most of 30 or less
+        int width;                                          // the widest picture of this height (upright videos are narrow)
     }
 
     /** One sound alone, as the site gives it. */
@@ -151,6 +152,7 @@ final class Formats {
             if (!hasV || h < 100) continue;
             Height s = x.heights.get(h);
             if (s == null) { s = new Height(); x.heights.put(h, s); }
+            s.width = Math.max(s.width, f.optInt("width", 0));
             double fps = f.optDouble("fps", 0);
             boolean low = fps <= 0 || fps <= 31;
             if (low) s.slow = true; else s.fast = true;
@@ -184,6 +186,9 @@ final class Formats {
         for (Map.Entry<Integer, Height> e : f.heights.entrySet()) {
             int h = e.getKey();
             Height s = e.getValue();
+            // an upright video (TikTok, Instagram, Shorts: 720 wide, 1280 high) is named by its short side, as
+            // phones and sites do (720p); the choice itself still picks by height
+            String qn = quality(s.width > 0 && s.width < h ? s.width : h);
             // the main choice of each height: its best (with 60 frames per second when the site has them)
             boolean both = s.fast && s.slow;
             String fpsWord = s.fast ? ", " + s.maxFps + " frames per second" : "";
@@ -192,18 +197,18 @@ final class Formats {
             String kind = s.fast ? kind(s.avcFast, s.av1Fast) : kind(s.avcSlow, s.av1Slow);
             String kindLow = kind(s.avcSlow, s.av1Slow);
             String sel = mp4Format(h, s.fast ? "[fps>31]" : "");
-            mp4.add(new Option("MP4", "" + h, quality(h) + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
+            mp4.add(new Option("MP4", "" + h, qn + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
                     "-f", sel, MERGE, "mp4"));
-            mkv.add(new Option("MKV", "" + h, quality(h) + fpsWord + about(s.any > 0 ? s.any + f.anyAudio : 0) + kbps(f.anyKbps), false,
+            mkv.add(new Option("MKV", "" + h, qn + fpsWord + about(s.any > 0 ? s.any + f.anyAudio : 0) + kbps(f.anyKbps), false,
                     s.any > 0 ? s.any + f.anyAudio : 0,
                     "-f", "bv*[height=" + h + "]+ba/b[height=" + h + "]/bv*[height<=" + h + "]+ba/b",
                     MERGE, "mkv", "--remux-video", "mkv"));
-            mov.add(new Option("MOV", "" + h, quality(h) + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
+            mov.add(new Option("MOV", "" + h, qn + fpsWord + kind + about(v > 0 ? v + sound : 0) + kbps(soundKbps), false, v > 0 ? v + sound : 0,
                     "-f", sel, MERGE, "mp4", "--remux-video", "mov"));
-            if (h <= 1080) avi.add(avi(h, quality(h), v > 0 ? v + sound : 0));
+            if (h <= 1080) avi.add(avi(h, qn, v > 0 ? v + sound : 0));
             if (s.webm > 0 && f.webmAudio) {
                 long ws = s.webm + (f.opus > 0 ? f.opus : f.anyAudio);
-                webm.add(new Option("WEBM", "" + h, quality(h) + fpsWord + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps), false, ws,
+                webm.add(new Option("WEBM", "" + h, qn + fpsWord + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps), false, ws,
                         "-f", "bv*[height=" + h + "][ext=webm]+ba[ext=webm]", MERGE, "webm"));
             }
             if (both) {
@@ -211,17 +216,17 @@ final class Formats {
                 // file, and easier for old phones
                 long lv = s.mp4Low > 0 ? s.mp4Low : s.anyLow;
                 String lowWord = ", " + (s.lowFps > 0 ? s.lowFps : 30) + " frames per second";
-                mp4.add(new Option("MP4", h + "-30", quality(h) + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                mp4.add(new Option("MP4", h + "-30", qn + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4"));
-                mkv.add(new Option("MKV", h + "-30", quality(h) + lowWord + about(s.anyLow > 0 ? s.anyLow + f.anyAudio : 0) + kbps(f.anyKbps),
+                mkv.add(new Option("MKV", h + "-30", qn + lowWord + about(s.anyLow > 0 ? s.anyLow + f.anyAudio : 0) + kbps(f.anyKbps),
                         false, s.anyLow > 0 ? s.anyLow + f.anyAudio : 0,
                         "-f", "bv*[height=" + h + "][fps<=31]+ba/bv*[height=" + h + "]+ba/b[height=" + h + "]/bv*[height<=" + h + "]+ba/b",
                         MERGE, "mkv", "--remux-video", "mkv"));
-                mov.add(new Option("MOV", h + "-30", quality(h) + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
+                mov.add(new Option("MOV", h + "-30", qn + lowWord + kindLow + about(lv > 0 ? lv + sound : 0) + kbps(soundKbps),
                         false, lv > 0 ? lv + sound : 0, "-f", mp4Format(h, "[fps<=31]"), MERGE, "mp4", "--remux-video", "mov"));
                 if (s.webmLow > 0 && f.webmAudio) {
                     long ws = s.webmLow + (f.opus > 0 ? f.opus : f.anyAudio);
-                    webm.add(new Option("WEBM", h + "-30", quality(h) + lowWord + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps),
+                    webm.add(new Option("WEBM", h + "-30", qn + lowWord + about(ws) + kbps(f.opusKbps > 0 ? f.opusKbps : f.anyKbps),
                             false, ws, "-f", "bv*[height=" + h + "][fps<=31][ext=webm]+ba[ext=webm]/bv*[height=" + h + "][ext=webm]+ba[ext=webm]", MERGE, "webm"));
                 }
             }

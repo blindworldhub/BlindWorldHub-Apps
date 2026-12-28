@@ -436,7 +436,12 @@ def main():
                 if not got:
                     # the Instagram reel of the test has no sound at all (yt-dlp itself lists only pictures for it):
                     # then the app must say so, in plain words
-                    nosound = wait_text(lambda s: "No sound was found in this video" in s, "the no-sound message (%s)" % site, 60, scroll=True)
+                    nosound = wait_text(lambda s: "No sound was found in this video" in s, "the no-sound message (%s)" % site, 45, scroll=True)
+                    if not nosound:
+                        # the list may be long on a small screen: the app's notification says the same
+                        note = adb("shell", "dumpsys", "notification", "--noredact")
+                        m = re.search(r"No sound was found in this video[^\n]*", note)
+                        nosound = ("(notification) " + m.group(0)) if m else None
                     print("%s: %s" % (site, nosound or "no message about the sound"))
                     if not nosound:
                         fails.append("%s MP3 was not made, and the app did not say it has no sound" % site)

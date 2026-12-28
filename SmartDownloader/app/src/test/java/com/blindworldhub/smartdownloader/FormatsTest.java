@@ -159,6 +159,18 @@ public class FormatsTest {
         assertTrue(mp4.get(1), mp4.get(1).startsWith("1080p (Full HD), 30 frames per second, H.264, plays on every phone"));
     }
 
+    @Test public void uprightVideo() throws Exception {
+        // TikTok and Instagram: 720 wide and 1280 high is "720p", as phones and sites name it; it is still chosen by height
+        String j = "{\"_type\":\"video\",\"title\":\"U\",\"duration\":10,\"formats\":["
+                + "{\"format_id\":\"a\",\"ext\":\"mp4\",\"vcodec\":\"avc1.64001F\",\"acodec\":\"mp4a.40.2\",\"width\":720,\"height\":1280,\"tbr\":1000},"
+                + "{\"format_id\":\"b\",\"ext\":\"mp4\",\"vcodec\":\"avc1.64001F\",\"acodec\":\"mp4a.40.2\",\"width\":360,\"height\":640,\"tbr\":400}]}";
+        Formats.Media m = Formats.parse(j);
+        List<String> mp4 = labels(m.video.get("MP4"));
+        assertTrue(mp4.get(0), mp4.get(0).startsWith("720p (HD), H.264, plays on every phone"));
+        assertTrue(mp4.get(1), mp4.get(1).startsWith("360p, H.264, plays on every phone"));
+        assertTrue(m.video.get("MP4").get(0).args.get(1).startsWith("bv*[height=1280]"));
+    }
+
     @Test public void soundsWithoutSizes() throws Exception {
         // a site that gives only the kbps of its sounds (no size, no total bit rate): each still comes "as it comes"
         String j = "{\"_type\":\"video\",\"title\":\"S\",\"duration\":10,\"formats\":["
