@@ -1,4 +1,4 @@
-# Smart Downloader 1.1: one-time checks of what the new parts need (no app is built here).
+# Smart Downloader 1.1: one-time checks (no app is built here). Now: why Instagram audio fails to become MP3.
 name: Smart Downloader probe
 on:
   push:
@@ -8,58 +8,32 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/setup-python@v5
-        with: { python-version: '3.13' }
-      - name: Python for Android from python.org (3.14.11)
+        with: { python-version: '3.14' }
+      - name: Instagram reel, sound alone, with yt-dlp 2026.12.12 and curl_cffi (as the second engine has)
         continue-on-error: true
         run: |
-          for A in aarch64 x86_64; do
-            U=https://www.python.org/ftp/python/3.14.11/python-3.14.11-$A-linux-android.tar.gz
-            curl -sfL "$U" -o py-$A.tgz && ls -la py-$A.tgz && mkdir -p py-$A && tar -xzf py-$A.tgz -C py-$A
-          done
-          cd py-aarch64; find . -maxdepth 4 -type d | head -30; du -sh .; du -sh */ */*/ 2>/dev/null | sort -h | tail -12
-          echo "-- executables"; find . -type f -perm -u+x | head
-          echo "-- shared libs"; find . -name '*.so*' -not -path '*lib-dynload*' | while read s; do echo "  $s $(stat -c%s "$s") align=$(readelf -lW "$s" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') needs=$(readelf -dW "$s" | grep NEEDED | grep -o '\[.*\]' | tr '\n' ' ')"; done
-          echo "-- lib-dynload"; ls lib/python3.14/lib-dynload | head -80; find . -path '*lib-dynload*' -name '*.so' | xargs -n1 readelf -lW 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort | uniq -c
-          ls include 2>/dev/null | head; cat README* 2>/dev/null | head -60
-      - name: yt-dlp curl_cffi version rule, and EJS in the zipimport file
-        continue-on-error: true
-        run: |
-          pip -q install yt-dlp && P=$(python -c "import yt_dlp,os;print(os.path.dirname(yt_dlp.__file__))")
-          grep -n "curl_cffi_version\|version_tuple\|_SUPPORTED\|0, 1[0-9]" $P/networking/_curlcffi.py | head -20
-          pip download -q --no-deps yt-dlp -d ytw && unzip -p ytw/*.whl '*METADATA' | grep -i -E "Provides-Extra|Requires-Dist" | head -30
-          curl -sfL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o yt-dlp.zip && ls -la yt-dlp.zip && unzip -l yt-dlp.zip | grep -i -E "ejs|yt_dlp_ejs" | head -8
-          grep -rn "player_client\|_DEFAULT_CLIENTS\|DEFAULT_CLIENTS" $P/extractor/youtube/_video.py | head -12
-          python -c "import yt_dlp.extractor.youtube._base as b; print(sorted(b.INNERTUBE_CLIENTS.keys()))" 2>&1 | head -3
-          grep -n "def _remux\|SUPPORTED_EXTS\|_SUPPORTED_EXTS" $P/postprocessor/ffmpeg.py | head; python - <<'PY'
-          from yt_dlp.postprocessor.ffmpeg import FFmpegVideoRemuxerPP as R, FFmpegVideoConvertorPP as C, FFmpegExtractAudioPP as A
-          print('remux', getattr(R,'SUPPORTED_EXTS',None)); print('convert', getattr(C,'SUPPORTED_EXTS',None)); print('audio', getattr(A,'SUPPORTED_EXTS',None))
+          sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
+          pip -q install "yt-dlp==2026.12.12" "curl_cffi==0.16.3" certifi mutagen
+          U=https://www.instagram.com/reel/Chunk8-jurw/
+          yt-dlp --no-warnings -F "$U" 2>&1 | tail -25
+          echo "== the info: sound formats"
+          yt-dlp --no-warnings -J "$U" > ig.json; python3 - <<'PY'
+          import json
+          j = json.load(open("ig.json"))
+          for f in j["formats"]:
+              print(f.get("format_id"), f.get("ext"), f.get("vcodec"), f.get("acodec"), f.get("abr"), f.get("tbr"), f.get("protocol"),
+                    f.get("filesize"), f.get("container"), (f.get("url") or "")[:60])
           PY
-      - name: Rust ejs for Android (quickjs-oxide, and rquickjs 0.15)
+          echo "== -f ba/b"
+          yt-dlp --no-warnings -f "ba/b" -o "ig-ba.%(ext)s" "$U" 2>&1 | tail -5; ls -la ig-ba.* ; file ig-ba.*
+          for f in ig-ba.*; do echo "-- ffprobe $f"; ffprobe -v error -show_streams "$f" 2>&1 | grep -E "codec_name|codec_type|error|Invalid" ; echo "rc=$?"; done
+          echo "== MP3 192 as the app asks"
+          yt-dlp -v -f "ba/b" -x --audio-format mp3 --audio-quality 192K --embed-metadata -o "ig-mp3.%(ext)s" "$U" 2>&1 | grep -v "^\[debug\] \(Loaded\|Plugin\|Proxy\|Request Handlers\|Optional\|Python\|exe\|yt-dlp\|Encodings\|Command-line\|Portable\|Lazy\)" | tail -30
+          ls -la ig-mp3.* 2>&1
+      - name: The first bytes of what came
         continue-on-error: true
         run: |
-          git clone -q --depth 1 https://github.com/ahaoboy/ytdlp-ejs ejs && cd ejs
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-          cargo install -q cargo-ndk
-          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          echo "== quickjs-oxide"; cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 build --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -4
-          for T in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do f=target/$T/release/ejs; [ -f $f ] && echo "$T $(stat -c%s $f) align=$(readelf -lW $f | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"; done
-          cargo build -q --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -3; ls -la target/release/ejs 2>/dev/null
-          ./target/release/ejs --help 2>&1 | head -12
-          timeout 900 cargo test -q --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -12
-      - name: Termux libwebp and Node.js (sizes, page alignment)
-        continue-on-error: true
-        run: |
-          B=https://packages.termux.dev/apt/termux-main
-          for A in aarch64 x86_64; do
-            curl -sL $B/dists/stable/main/binary-$A/Packages > P-$A
-            for PK in libwebp nodejs-lts libicu c-ares openssl libc++ libsqlite zlib; do
-              F=$(awk -v RS= -v p="Package: $PK\n" 'index($0,p)==1' P-$A | grep -m1 '^Filename:' | cut -d' ' -f2); S=$(awk -v RS= -v p="Package: $PK\n" 'index($0,p)==1' P-$A | grep -m1 '^Installed-Size:' | cut -d' ' -f2)
-              echo "== $A $PK $F installed=${S}KB"
-              [ "$PK" = libwebp ] || [ "$PK" = nodejs-lts ] || continue
-              mkdir -p d-$A-$PK && curl -sL "$B/$F" -o x.deb && (cd d-$A-$PK && ar x ../x.deb && tar -xf data.tar.* 2>/dev/null)
-              find d-$A-$PK -type f \( -name '*.so*' -o -name node \) | while read s; do echo "   $(basename $s) $(stat -c%s $s) $(readelf -dW $s 2>/dev/null | grep -E 'SONAME|RUNPATH' | grep -o '\[.*\]' | tr '\n' ' ') align=$(readelf -lW $s 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') needs=$(readelf -dW $s 2>/dev/null | grep NEEDED | grep -o '\[.*\]' | tr '\n' ' ')"; done
-            done
-          done
+          ls -la ig* 2>&1; for f in ig-ba.*; do head -c 64 "$f" | xxd | head -4; done
