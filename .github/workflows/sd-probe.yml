@@ -10,72 +10,56 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
-      - name: Wheels for Android (curl_cffi, cffi) on PyPI and the Flet index
+      - name: Python for Android from python.org (3.14.11)
         continue-on-error: true
         run: |
-          mkdir -p w && cd w
-          for PV in 3.13 3.14; do for PL in android_24_arm64_v8a android_24_x86_64 android_21_arm64_v8a; do
-            for PKG in curl_cffi cffi; do
-              echo "== $PKG py$PV $PL (PyPI)"; pip download -q --no-deps --only-binary=:all: --platform $PL --python-version $PV --implementation cp -d pypi-$PV $PKG 2>&1 | tail -1
-              echo "== $PKG py$PV $PL (Flet)"; pip download -q --no-deps --only-binary=:all: --platform $PL --python-version $PV --implementation cp --index-url https://pypi.flet.dev -d flet-$PV $PKG 2>&1 | tail -1
-            done; done; done
-          ls -la pypi-* flet-* 2>/dev/null
-          for f in pypi-*/*.whl flet-*/*.whl; do [ -f "$f" ] || continue; echo "### $f"; mkdir -p x && rm -rf x/* && unzip -q -o "$f" -d x
-            find x -name '*.so' | while read s; do echo "  $s $(stat -c%s "$s") align=$(readelf -lW "$s" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') needs=$(readelf -dW "$s" | grep NEEDED | grep -o '\[.*\]' | tr '\n' ' ')"; done; done
-      - name: Python for Android from python.org
+          for A in aarch64 x86_64; do
+            U=https://www.python.org/ftp/python/3.14.11/python-3.14.11-$A-linux-android.tar.gz
+            curl -sfL "$U" -o py-$A.tgz && ls -la py-$A.tgz && mkdir -p py-$A && tar -xzf py-$A.tgz -C py-$A
+          done
+          cd py-aarch64; find . -maxdepth 4 -type d | head -30; du -sh .; du -sh */ */*/ 2>/dev/null | sort -h | tail -12
+          echo "-- executables"; find . -type f -perm -u+x | head
+          echo "-- shared libs"; find . -name '*.so*' -not -path '*lib-dynload*' | while read s; do echo "  $s $(stat -c%s "$s") align=$(readelf -lW "$s" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') needs=$(readelf -dW "$s" | grep NEEDED | grep -o '\[.*\]' | tr '\n' ' ')"; done
+          echo "-- lib-dynload"; ls lib/python3.14/lib-dynload | head -80; find . -path '*lib-dynload*' -name '*.so' | xargs -n1 readelf -lW 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort | uniq -c
+          ls include 2>/dev/null | head; cat README* 2>/dev/null | head -60
+      - name: yt-dlp curl_cffi version rule, and EJS in the zipimport file
         continue-on-error: true
         run: |
-          curl -sL https://www.python.org/downloads/android/ -o page.html
-          grep -oE 'https://www\.python\.org/ftp/python/[0-9.]+/[^"]+android[^"]+' page.html | sort -u | head -12
-          U=$(grep -oE 'https://www\.python\.org/ftp/python/3\.14\.[0-9]+/[^"]+aarch64[^"]+android[^"]+\.tar\.gz' page.html | sort -V | tail -1)
-          echo "using $U"; curl -sL "$U" -o py.tgz; ls -la py.tgz; mkdir -p py && tar -xzf py.tgz -C py
-          find py -maxdepth 3 | head -40; du -sh py; find py -type f -perm -u+x | head
-          find py -name '*.so*' | head -60 | while read s; do echo "  $s $(stat -c%s "$s") align=$(readelf -lW "$s" 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"; done
-      - name: NDK and emulator images
+          pip -q install yt-dlp && P=$(python -c "import yt_dlp,os;print(os.path.dirname(yt_dlp.__file__))")
+          grep -n "curl_cffi_version\|version_tuple\|_SUPPORTED\|0, 1[0-9]" $P/networking/_curlcffi.py | head -20
+          pip download -q --no-deps yt-dlp -d ytw && unzip -p ytw/*.whl '*METADATA' | grep -i -E "Provides-Extra|Requires-Dist" | head -30
+          curl -sfL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o yt-dlp.zip && ls -la yt-dlp.zip && unzip -l yt-dlp.zip | grep -i -E "ejs|yt_dlp_ejs" | head -8
+          grep -rn "player_client\|_DEFAULT_CLIENTS\|DEFAULT_CLIENTS" $P/extractor/youtube/_video.py | head -12
+          python -c "import yt_dlp.extractor.youtube._base as b; print(sorted(b.INNERTUBE_CLIENTS.keys()))" 2>&1 | head -3
+          grep -n "def _remux\|SUPPORTED_EXTS\|_SUPPORTED_EXTS" $P/postprocessor/ffmpeg.py | head; python - <<'PY'
+          from yt_dlp.postprocessor.ffmpeg import FFmpegVideoRemuxerPP as R, FFmpegVideoConvertorPP as C, FFmpegExtractAudioPP as A
+          print('remux', getattr(R,'SUPPORTED_EXTS',None)); print('convert', getattr(C,'SUPPORTED_EXTS',None)); print('audio', getattr(A,'SUPPORTED_EXTS',None))
+          PY
+      - name: Rust ejs for Android (quickjs-oxide, and rquickjs 0.15)
         continue-on-error: true
         run: |
-          echo "NDK: $ANDROID_NDK_LATEST_HOME"; ls $ANDROID_HOME/ndk || true
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --list 2>/dev/null | grep -E "system-images;android-(2[6-9]|3[0-9]);" | grep -E "google_apis|ps16k|default" | awk '{print $1}' | sort -u | head -80
-      - name: Rust ejs for Android (16 KB pages)
-        continue-on-error: true
-        run: |
-          git clone -q --depth 1 https://github.com/ahaoboy/ytdlp-ejs ejs && cd ejs && git log -1 --format='%h %cd'
+          git clone -q --depth 1 https://github.com/ahaoboy/ytdlp-ejs ejs && cd ejs
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           cargo install -q cargo-ndk
-          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
-          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          time cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 build --release --no-default-features --features cli,qjs 2>&1 | tail -5
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          echo "== quickjs-oxide"; cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 build --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -4
           for T in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do f=target/$T/release/ejs; [ -f $f ] && echo "$T $(stat -c%s $f) align=$(readelf -lW $f | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"; done
-          cargo build -q --release --no-default-features --features cli,qjs 2>&1 | tail -3
-          time cargo test -q --release --no-default-features --features cli,qjs 2>&1 | tail -15
-      - name: Termux Node.js packages
+          cargo build -q --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -3; ls -la target/release/ejs 2>/dev/null
+          ./target/release/ejs --help 2>&1 | head -12
+          timeout 900 cargo test -q --release --no-default-features --features cli,quickjs-oxide 2>&1 | tail -12
+      - name: Termux libwebp and Node.js (sizes, page alignment)
         continue-on-error: true
         run: |
-          for A in aarch64 arm x86_64; do echo "== $A"; curl -sL https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-$A/Packages | awk -v RS= '/Package: (nodejs|nodejs-lts|libwebp|python)\n/' | grep -E "^(Package|Version|Installed-Size|Size|Depends|Filename):"; done
-      - name: NewPipeExtractor versions
-        continue-on-error: true
-        run: |
-          curl -s https://jitpack.io/api/builds/com.github.TeamNewPipe/NewPipeExtractor/latest; echo
-          curl -s https://repo1.maven.org/maven2/net/newpipe/extractor/maven-metadata.xml | grep -E "latest|release|<version>" | tail -5
-      - name: yt-dlp with curl_cffi on this computer (can the sites be reached from here?)
-        continue-on-error: true
-        run: |
-          pip -q install "yt-dlp[default,curl-cffi]"; yt-dlp --version; yt-dlp --list-impersonate-targets | head -8
-          python - <<'PY'
-          import yt_dlp.extractor.tiktok as t, yt_dlp.extractor.instagram as i, yt_dlp.extractor.facebook as f
-          for c in (t.TikTokIE, i.InstagramIE, f.FacebookIE):
-              u=[x['url'] for x in c._TESTS if 'url' in x][:2]; print(c.__name__, u)
-              open(c.__name__+'.txt','w').write('\n'.join(u))
-          PY
-          for N in TikTokIE InstagramIE FacebookIE; do for U in $(cat $N.txt); do echo "== $N $U"; timeout 90 yt-dlp --simulate --no-warnings -O "%(title).60s | %(format_id)s" "$U" 2>&1 | tail -2; done; done
-          echo "== YouTube"; timeout 120 yt-dlp --simulate -O "%(title).60s" "https://www.youtube.com/watch?v=jNQXAC9IVRw" 2>&1 | tail -3
-      - name: ffmpeg's libwebp in youtubedl-android 0.18.1
-        continue-on-error: true
-        run: |
-          curl -sL https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar -o ff.aar && unzip -q -o ff.aar -d ff
-          ls ff/jni/arm64-v8a; mkdir -p ffz && cd ffz && unzip -q -o ../ff/jni/arm64-v8a/libffmpeg.zip.so
-          for s in usr/lib/libwebp*.so* usr/lib/libsharpyuv*.so*; do echo "$s $(readelf -dW $s | grep SONAME | grep -o '\[.*\]') align=$(readelf -lW $s | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"; done
-          strings usr/lib/libwebp.so | grep -iE "^[0-9]+\.[0-9]+\.[0-9]+$" | head
+          B=https://packages.termux.dev/apt/termux-main
+          for A in aarch64 x86_64; do
+            curl -sL $B/dists/stable/main/binary-$A/Packages > P-$A
+            for PK in libwebp nodejs-lts libicu c-ares openssl libc++ libsqlite zlib; do
+              F=$(awk -v RS= -v p="Package: $PK\n" 'index($0,p)==1' P-$A | grep -m1 '^Filename:' | cut -d' ' -f2); S=$(awk -v RS= -v p="Package: $PK\n" 'index($0,p)==1' P-$A | grep -m1 '^Installed-Size:' | cut -d' ' -f2)
+              echo "== $A $PK $F installed=${S}KB"
+              [ "$PK" = libwebp ] || [ "$PK" = nodejs-lts ] || continue
+              mkdir -p d-$A-$PK && curl -sL "$B/$F" -o x.deb && (cd d-$A-$PK && ar x ../x.deb && tar -xf data.tar.* 2>/dev/null)
+              find d-$A-$PK -type f \( -name '*.so*' -o -name node \) | while read s; do echo "   $(basename $s) $(stat -c%s $s) $(readelf -dW $s 2>/dev/null | grep -E 'SONAME|RUNPATH' | grep -o '\[.*\]' | tr '\n' ' ') align=$(readelf -lW $s 2>/dev/null | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') needs=$(readelf -dW $s 2>/dev/null | grep NEEDED | grep -o '\[.*\]' | tr '\n' ' ')"; done
+            done
+          done
