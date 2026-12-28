@@ -137,7 +137,7 @@ def probe(name):
     """ffprobe on the cloud computer: the file's kind, bit rate and codecs."""
     local = os.path.join(OUT, "file-" + re.sub(r"[^A-Za-z0-9.]", "_", name))
     subprocess.run(["adb", "pull", FOLDER + name, local], capture_output=True, timeout=120)
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,bit_rate:stream=codec_type,codec_name,bit_rate",
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,bit_rate:format_tags=major_brand:stream=codec_type,codec_name,bit_rate",
                         "-of", "json", local], capture_output=True, text=True, timeout=60)
     try:
         return json.loads(r.stdout)
@@ -233,6 +233,7 @@ def crash_report():
 
 def main():
     become_root()
+    print("this phone's page size: %s bytes" % adb("shell", "getconf", "PAGE_SIZE").strip())
     adb("install", "-r", "-g", APK, check=True, timeout=300)
     if API >= 33:
         adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
@@ -349,9 +350,11 @@ def main():
             codecs = sorted(st.get("codec_name", "") for st in info.get("streams", []))
             fmt = info.get("format", {}).get("format_name", "")
             print("   %s: %s %s" % (typ, fmt, codecs))
+            brand = info.get("format", {}).get("tags", {}).get("major_brand", "")
+            print("   %s brand: %r" % (typ, brand))
             want = {"MOV": ("mov", {"h264", "aac"}), "AVI": ("avi", {"mpeg4", "mp3"})}[typ]
-            if want[0] not in fmt or not want[1] <= set(codecs):
-                fails.append("%s is not right: %s %s" % (typ, fmt, codecs))
+            if want[0] not in fmt or not want[1] <= set(codecs) or (typ == "MOV" and brand.strip() != "qt"):
+                fails.append("%s is not right: %s %s brand %r" % (typ, fmt, codecs, brand))
 
     # 3a. a playlist: a podcast-style feed of three (two clips and one missing file). It must go on after the missing
     #     one and keep the two; after the list is cleared, the same choice again skips the two downloaded before.
@@ -394,13 +397,14 @@ def main():
         for site, link in (("TikTok", TIKTOK), ("Instagram", INSTAGRAM)):
             for _ in range(4):
                 swipe(up=False)
+            seen_before = app_log().count("found with the second engine")
             share(link)
             t = wait_text(lambda s: s.startswith("Found.") or s.endswith("file type") or "did not work" in s or "not available" in s
                           or "sign in" in s or "not supported" in s or "No internet" in s, site, 240)
             shot(site.lower())
             log = app_log()
             ready = re.findall(r"Engine2.*(ready[^\n]*|could not get ready[^\n]*)", log)
-            used = "found with the second engine" in log
+            used = log.count("found with the second engine") > seen_before
             print("%s: %s | second engine: %s | used: %s" % (site, t, ready[-1] if ready else "no word in the log", used))
             if not ready or "could not get ready" in (ready[-1] if ready else ""):
                 fails.append("the second engine did not get ready: %s" % (ready[-1] if ready else "no word in the log"))
@@ -466,11 +470,33 @@ def main():
                   "YouTube", 180)
     shot("youtube")
     print("YOUTUBE RESULT (not a failure if blocked):", t)
+    log = app_log()
+    for l in log.splitlines():
+        if "NewPipe" in l or "quick way" in l:
+            print("   YouTube in the app's log: " + l.strip()[:300])
+    if t and (t.startswith("Found.") or t.endswith("file type")):
+        # found (by yt-dlp or by the NewPipe backup): try the download too, only reported
+        before = names()
+        tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice (YouTube)")
+        tap(lambda n: n.get("text", "").startswith("MP4") and n.get("class", "").endswith("RadioButton"), "the MP4 file type (YouTube)")
+        tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (YouTube)")
+        got = new_file(before, ["mp4"], 300)
+        print("YOUTUBE DOWNLOAD (only reported): %s" % (got or "not saved"))
 
 
 try:
     main()
 finally:
+    try:
+        crashes = adb("logcat", "-d", "-b", "crash", timeout=60)
+        mine = [l for l in crashes.splitlines() if PKG in l or "FATAL EXCEPTION" in l]
+        if any(PKG in l for l in mine):
+            fails.append("the app crashed: %s" % " | ".join(mine[:6]))
+        print("crashes of the app in Android's crash log: %s" % ("none" if not any(PKG in l for l in mine) else len(mine)))
+        print("---- the app's log at the end (last 40 lines)")
+        print("\n".join(app_log().splitlines()[-40:]))
+    except Exception as e:
+        print("could not read the crash log: %r" % e)
     if fails:
         try:
             crash_report()
