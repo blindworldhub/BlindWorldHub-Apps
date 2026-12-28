@@ -53,6 +53,13 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.all {
+            // a failed test shows its whole message in the build log
+            testLogging { exceptionFormat 'full'; events 'failed' }
+        }
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false

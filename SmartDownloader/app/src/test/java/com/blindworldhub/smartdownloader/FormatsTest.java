@@ -158,14 +158,25 @@ public class FormatsTest {
         assertTrue(mp4.get(1), mp4.get(1).startsWith("1080p (Full HD), 30 frames per second, H.264, plays on every phone"));
     }
 
+    @Test public void soundsWithoutSizes() throws Exception {
+        // a site that gives only the kbps of its sounds (no size, no total bit rate): each still comes "as it comes"
+        String j = "{\"_type\":\"video\",\"title\":\"S\",\"duration\":10,\"formats\":["
+                + "{\"format_id\":\"a1\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":160},"
+                + "{\"format_id\":\"a2\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":64}]}";
+        List<String> opus = labels(Formats.parse(j).audio.get("OPUS"));
+        assertTrue(opus.get(0), opus.get(0).startsWith("As it comes, 160 kbps"));
+        assertTrue(opus.get(1), opus.get(1).startsWith("As it comes, 64 kbps"));
+        assertTrue(opus.get(2), opus.get(2).startsWith("320 kbps"));
+    }
+
     private static final String RICH = "{\"_type\":\"video\",\"title\":\"Rich\",\"duration\":100,\"formats\":["
-            + "{\"format_id\":\"139\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.5\",\"abr\":48.8,\"language_preference\":10},"
-            + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"language_preference\":10},"
-            + "{\"format_id\":\"140-drc\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"format_note\":\"medium, DRC\",\"language_preference\":10},"
-            + "{\"format_id\":\"249\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":50.1,\"language_preference\":10},"
-            + "{\"format_id\":\"250\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":70.2,\"language_preference\":10},"
-            + "{\"format_id\":\"251\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":163.0,\"language_preference\":10},"
-            + "{\"format_id\":\"251-1\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":100.0,\"language_preference\":-1},"
+            + "{\"format_id\":\"139\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.5\",\"abr\":48.8,\"tbr\":48.8,\"language_preference\":10},"
+            + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"tbr\":129.4,\"language_preference\":10},"
+            + "{\"format_id\":\"140-drc\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"tbr\":129.4,\"format_note\":\"medium, DRC\",\"language_preference\":10},"
+            + "{\"format_id\":\"249\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":50.1,\"tbr\":50.1,\"language_preference\":10},"
+            + "{\"format_id\":\"250\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":70.2,\"tbr\":70.2,\"language_preference\":10},"
+            + "{\"format_id\":\"251\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":163.0,\"tbr\":163.0,\"language_preference\":10},"
+            + "{\"format_id\":\"251-1\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":100.0,\"tbr\":100.0,\"language_preference\":-1},"
             + "{\"format_id\":\"299\",\"ext\":\"mp4\",\"vcodec\":\"avc1.64002a\",\"acodec\":\"none\",\"height\":1080,\"fps\":60,\"filesize\":30000000},"
             + "{\"format_id\":\"137\",\"ext\":\"mp4\",\"vcodec\":\"avc1.640028\",\"acodec\":\"none\",\"height\":1080,\"fps\":30,\"filesize\":20000000},"
             + "{\"format_id\":\"401\",\"ext\":\"mp4\",\"vcodec\":\"av01.0.12M.08\",\"acodec\":\"none\",\"height\":2160,\"fps\":30,\"filesize\":90000000}"
