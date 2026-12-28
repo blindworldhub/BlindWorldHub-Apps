@@ -1,5 +1,5 @@
 # Builds Smart Downloader (Android 8 and newer, 32-bit and 64-bit ARM), signs it with the key in this repository's
-# secrets, and then uses it for real on emulators from Android 8 to Android 16 (one with 16 KB pages): the engine gets
+# secrets, and then uses it for real on emulators from Android 8 to Android 17 (one with 16 KB pages): the engine gets
 # ready, a shared link is found and downloaded in every file type, the files are checked in Download/Smart Downloader,
 # and on the 64-bit ones TikTok and Instagram go to the second engine. QuickJS and Node.js are timed on YouTube's puzzle.
 # 64-bit phones also get the second engine (tools/engine2) and Node.js (tools/node); FFmpeg's WebP libraries are swapped
@@ -170,7 +170,7 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -200,6 +200,9 @@ jobs:
             arch: x86_64
             target: google_apis_ps16k
           - api: 36
+            arch: x86_64
+            target: google_apis
+          - api: '37.0'
             arch: x86_64
             target: google_apis
     steps:

@@ -446,6 +446,7 @@ public final class DownloadService extends Service {
         tmp.mkdirs();                          // what a paused download already has stays here
         List<String> args = j.args;
         boolean useInfo = canUseInfo(j);
+        if (useInfo) AppLog.info(this, "Download", "using the facts Find got (the site is not asked again)");
         j.skipped = 0;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {

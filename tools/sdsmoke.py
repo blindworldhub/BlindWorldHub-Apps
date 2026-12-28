@@ -16,7 +16,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-APK, OUT, API = sys.argv[1], sys.argv[2], int(sys.argv[3])
+APK, OUT, API = sys.argv[1], sys.argv[2], int(float(sys.argv[3]))      # "37.0" for Android 17
 TIKTOK = "https://www.tiktok.com/@patroxofficial/video/6742501081818877190"
 INSTAGRAM = "https://www.instagram.com/reel/Chunk8-jurw/"
 FOLDER = "/sdcard/Download/Smart Downloader/"
