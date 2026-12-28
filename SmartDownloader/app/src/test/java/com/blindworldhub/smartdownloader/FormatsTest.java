@@ -34,12 +34,12 @@ public class FormatsTest {
         Formats.Media m = Formats.parse(VIDEO);
         assertEquals("Test video", m.title);
         assertFalse(m.playlist);
-        assertEquals(Arrays.asList("MP4", "MKV", "WEBM", "3GP"), new ArrayList<String>(m.video.keySet()));
+        assertEquals(Arrays.asList("MP4", "MKV", "WEBM", "MOV", "AVI", "3GP"), new ArrayList<String>(m.video.keySet()));
         List<Formats.Option> mp4 = m.video.get("MP4");
         assertEquals(3, mp4.size());
         assertTrue(mp4.get(0).label, mp4.get(0).label.startsWith("2160p (4K), about"));
-        assertEquals("720p (HD), about 21 MB, sound 130 kbps", mp4.get(1).label);
-        assertEquals("360p, about 6.7 MB, sound 130 kbps", mp4.get(2).label);
+        assertEquals("720p (HD), H.264, plays on every phone, about 21 MB, sound 130 kbps", mp4.get(1).label);
+        assertEquals("360p, H.264, plays on every phone, about 6.7 MB, sound 130 kbps", mp4.get(2).label);
         assertTrue(mp4.get(1).args.contains("mp4"));
         assertEquals(20000000L + 2000000L, mp4.get(1).bytes);
         // WEBM only where there is a WEBM picture (2160 and 720), with the opus sound
@@ -58,16 +58,23 @@ public class FormatsTest {
         Formats.Media m = Formats.parse(VIDEO);
         assertEquals(Arrays.asList("MP3", "M4A", "AAC", "OPUS", "OGG", "WAV", "FLAC"), new ArrayList<String>(m.audio.keySet()));
         List<Formats.Option> mp3 = m.audio.get("MP3");
-        assertEquals(8, mp3.size());
+        assertEquals(13, mp3.size());
         assertEquals("320 kbps (best), about 4.8 MB", mp3.get(0).label);
         assertEquals("128 kbps (good, smaller file), about 1.9 MB", mp3.get(4).label);
-        assertEquals("48 kbps (smallest file, for speech), about 0.7 MB", mp3.get(7).label);
+        assertEquals("48 kbps (smallest file, for speech), about 0.7 MB", mp3.get(11).label);
+        assertEquals("70 kbps (average), about 1.0 MB", mp3.get(9).label);
+        assertTrue(mp3.get(9).args.containsAll(Arrays.asList("--audio-quality", "70K", "--postprocessor-args", "ExtractAudio:-abr 1")));
+        assertFalse(mp3.get(4).args.contains("ExtractAudio:-abr 1"));
+        assertEquals("100 kbps (average), about 1.5 MB", mp3.get(6).label);
         assertTrue(mp3.get(4).args.containsAll(Arrays.asList("--audio-format", "mp3", "--audio-quality", "128K")));
         List<Formats.Option> m4a = m.audio.get("M4A");
-        assertEquals(9, m4a.size());
+        assertEquals(14, m4a.size());
         assertEquals("Original quality, as it comes, 130 kbps, about 1.9 MB (fastest)", m4a.get(0).label);
         assertTrue(m4a.get(1).args.contains("ba[acodec^=opus]/ba/b"));
-        assertEquals(9, m.audio.get("OPUS").size());
+        assertEquals(14, m.audio.get("OPUS").size());
+        // AAC: the M4A sound as it comes (nothing made again), then the made ones
+        assertEquals("As it comes, 130 kbps, about 1.9 MB (fast)", m.audio.get("AAC").get(0).label);
+        assertEquals(14, m.audio.get("AAC").size());
         assertTrue(m.audio.get("OGG").get(0).args.contains("vorbis"));
         assertEquals(1, m.audio.get("WAV").size());
         assertEquals(1, m.audio.get("FLAC").size());
@@ -82,8 +89,10 @@ public class FormatsTest {
         assertEquals(2, m.count);
         assertEquals(4, m.video.get("MP4").size());
         assertEquals(2, m.video.get("3GP").size());
-        assertEquals(9, m.audio.get("M4A").size());
-        assertEquals(8, m.audio.get("MP3").size());
+        assertEquals(14, m.audio.get("M4A").size());
+        assertEquals(13, m.audio.get("MP3").size());
+        assertEquals(4, m.video.get("MOV").size());
+        assertEquals(2, m.video.get("AVI").size());
     }
 
     @Test public void noFormats() throws Exception {
@@ -93,8 +102,10 @@ public class FormatsTest {
         assertFalse(m.video.containsKey("WEBM"));
         assertEquals(1, m.video.get("3GP").size());
         // no M4A or OPUS sound alone: no "original" choice
-        assertEquals(8, m.audio.get("M4A").size());
-        assertEquals(labels(m.audio.get("MP3")).size(), 8);
+        assertEquals(13, m.audio.get("M4A").size());
+        assertEquals(labels(m.audio.get("MP3")).size(), 13);
+        assertEquals("Best quality", m.video.get("MOV").get(0).label);
+        assertEquals(1, m.video.get("AVI").size());
     }
 
     @Test public void links() {
@@ -132,5 +143,44 @@ public class FormatsTest {
         assertEquals(2, f.size());
         assertEquals("Naat, by Ch, 4 minutes 5 seconds", f.get(0).spoken());
         assertEquals("https://www.youtube.com/watch?v=def", f.get(1).url);
+    }
+
+    /** YouTube-like: several sounds (two M4A, three OPUS, a dubbed one), and 1080p at 60 and at 30 frames per second. */
+    private static final String RICH = "{\"_type\":\"video\",\"title\":\"Rich\",\"duration\":100,\"formats\":["
+            + "{\"format_id\":\"139\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.5\",\"abr\":48.8,\"language_preference\":10},"
+            + "{\"format_id\":\"140\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"language_preference\":10},"
+            + "{\"format_id\":\"140-drc\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":129.4,\"format_note\":\"medium, DRC\",\"language_preference\":10},"
+            + "{\"format_id\":\"249\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":50.1,\"language_preference\":10},"
+            + "{\"format_id\":\"250\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":70.2,\"language_preference\":10},"
+            + "{\"format_id\":\"251\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":163.0,\"language_preference\":10},"
+            + "{\"format_id\":\"251-1\",\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":100.0,\"language_preference\":-1},"
+            + "{\"format_id\":\"299\",\"ext\":\"mp4\",\"vcodec\":\"avc1.64002a\",\"acodec\":\"none\",\"height\":1080,\"fps\":60,\"filesize\":30000000},"
+            + "{\"format_id\":\"137\",\"ext\":\"mp4\",\"vcodec\":\"avc1.640028\",\"acodec\":\"none\",\"height\":1080,\"fps\":30,\"filesize\":20000000},"
+            + "{\"format_id\":\"401\",\"ext\":\"mp4\",\"vcodec\":\"av01.0.12M.08\",\"acodec\":\"none\",\"height\":2160,\"fps\":30,\"filesize\":90000000}"
+            + "]}";
+
+    @Test public void richSoundsAndFrames() throws Exception {
+        Formats.Media m = Formats.parse(RICH);
+        // OPUS: the best as "Original", then the other real ones (70, 50), not the dubbed 100; then the made ones
+        List<String> opus = labels(m.audio.get("OPUS"));
+        assertTrue(opus.get(0), opus.get(0).startsWith("Original quality, as it comes, 163 kbps"));
+        assertTrue(opus.get(1), opus.get(1).startsWith("As it comes, 70 kbps"));
+        assertTrue(opus.get(2), opus.get(2).startsWith("As it comes, 50 kbps"));
+        assertTrue(opus.get(3), opus.get(3).startsWith("320 kbps"));
+        assertTrue(m.audio.get("OPUS").get(1).args.contains("250/ba[acodec^=opus]/ba/b"));
+        // M4A: 129 as "Original" (once, not the DRC copy too), then 49
+        List<String> m4a = labels(m.audio.get("M4A"));
+        assertTrue(m4a.get(0), m4a.get(0).startsWith("Original quality, as it comes, 129 kbps"));
+        assertTrue(m4a.get(1), m4a.get(1).startsWith("As it comes, 49 kbps"));
+        assertTrue(m4a.get(2), m4a.get(2).startsWith("320 kbps"));
+        // 1080p: the best (60 per second) and the 30 one apart; 2160p AV1 is said
+        List<String> mp4 = labels(m.video.get("MP4"));
+        assertTrue(mp4.get(0), mp4.get(0).startsWith("2160p (4K), AV1, may not play on older phones"));
+        assertTrue(mp4.get(1), mp4.get(1).startsWith("1080p (Full HD), 60 frames per second, H.264, plays on every phone"));
+        assertTrue(mp4.get(2), mp4.get(2).startsWith("1080p (Full HD), 30 frames per second, H.264, plays on every phone"));
+        assertTrue(m.video.get("MP4").get(2).args.get(1).startsWith("bv*[height=1080][fps<=31][ext=mp4][vcodec^=avc1]+ba[ext=m4a]"));
+        assertEquals("1080-30", m.video.get("MP4").get(2).key);
+        assertTrue(m.video.get("MOV").get(1).args.containsAll(Arrays.asList("--remux-video", "mov")));
+        assertTrue(m.video.get("AVI").get(0).args.contains("avi"));
     }
 }

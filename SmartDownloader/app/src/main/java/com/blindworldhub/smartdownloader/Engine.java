@@ -9,6 +9,7 @@ import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
 import com.yausername.youtubedl_android.YoutubeDLResponse;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -79,6 +80,12 @@ final class Engine {
                 }
                 set(READY, "");
                 maybeUpdateLater(c);
+                // the second engine (TikTok, Instagram) gets ready by itself afterwards, so the first is not kept waiting
+                if (Engine2.present(c)) {
+                    new Thread(new Runnable() {
+                        @Override public void run() { if (Engine2.prepare(c)) Engine2.maybeUpdate(c); }
+                    }, "engine2-start").start();
+                }
             }
         }, "engine-start").start();
     }
@@ -94,12 +101,29 @@ final class Engine {
         }, "engine-update").start();
     }
 
+    /** yt-dlp's file as the library keeps it, and the copy kept before an update (to go back if the new one does not run). */
+    private static File ytdlpFile(Context c) { return new File(new File(new File(c.getNoBackupFilesDir(), "youtubedl-android"), "yt-dlp"), "yt-dlp"); }
+    private static File backupFile(Context c) { return new File(new File(c.getNoBackupFilesDir(), "engine-backup"), "yt-dlp"); }
+
     /** Brings yt-dlp up to date. Returns a sentence for the person. Runs on a background thread. */
     static String update(Context c) {
         LOCK.writeLock().lock();
         try {
+            // keep the working yt-dlp first: if the new one does not run on this phone, the app goes back to it
+            String oldTag = com.yausername.youtubedl_common.SharedPrefsHelper.get(c, "dlpVersion");
+            String oldName = com.yausername.youtubedl_common.SharedPrefsHelper.get(c, "dlpVersionName");
+            boolean kept = copy(ytdlpFile(c), backupFile(c));
             YoutubeDL.UpdateStatus s = YoutubeDL.getInstance().updateYoutubeDL(c, YoutubeDL.UpdateChannel.STABLE.INSTANCE);
             Prefs.setEngineUpdated(c, System.currentTimeMillis());
+            if (s == YoutubeDL.UpdateStatus.DONE && !selfTest(c)) {
+                if (kept && copy(backupFile(c), ytdlpFile(c))) {
+                    com.yausername.youtubedl_common.SharedPrefsHelper.update(c, "dlpVersion", oldTag);
+                    com.yausername.youtubedl_common.SharedPrefsHelper.update(c, "dlpVersionName", oldName);
+                    AppLog.info(c, "Engine", "the new yt-dlp did not run here; went back to " + version(c));
+                    return "A new download engine came out, but it did not work on this phone, so the app kept version " + version(c) + ".";
+                }
+                AppLog.info(c, "Engine", "the new yt-dlp did not run here, and the old one could not be put back");
+            }
             AppLog.info(c, "Engine", "update: " + s + ", now " + version(c));
             return s == YoutubeDL.UpdateStatus.DONE ? "The download engine was updated to version " + version(c) + "."
                     : "The download engine is already the newest, version " + version(c) + ".";
@@ -108,6 +132,41 @@ final class Engine {
             return "The download engine could not be updated. Check the internet and try again.";
         } finally {
             LOCK.writeLock().unlock();
+        }
+    }
+
+    /** The new yt-dlp starts on this phone and says its version. */
+    private static boolean selfTest(Context c) {
+        try {
+            YoutubeDLRequest r = new YoutubeDLRequest(java.util.Collections.<String>emptyList());
+            r.addOption("--version");
+            String out = YoutubeDL.getInstance().execute(r, null, false, null).getOut();
+            boolean ok = out != null && out.trim().matches("\\d{4}\\.\\d{2}\\.\\d{2}.*");
+            AppLog.info(c, "Engine", "self-test of the new yt-dlp: " + (ok ? "ok, " + out.trim() : "failed: " + firstLine(out)));
+            return ok;
+        } catch (Throwable t) {
+            AppLog.error(c, "Engine", "self-test of the new yt-dlp failed", t);
+            return false;
+        }
+    }
+
+    private static boolean copy(File from, File to) {
+        if (!from.isFile()) return false;
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            to.getParentFile().mkdirs();
+            File tmp = new File(to.getParentFile(), to.getName() + ".new");
+            java.io.InputStream in = new java.io.FileInputStream(from);
+            java.io.OutputStream out = new java.io.FileOutputStream(tmp);
+            try {
+                byte[] b = new byte[65536];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            } finally { in.close(); out.close(); }
+            if (to.exists() && !to.delete()) return false;
+            return tmp.renameTo(to);
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -121,19 +180,78 @@ final class Engine {
         }
     }
 
+    /** yt-dlp's own store (YouTube's player code and what it worked out), kept between runs; the library turns it off unless it is given. */
+    static File cacheDir(Context c) {
+        File d = new File(c.getCacheDir(), "yt-dlp-cache");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    /**
+     * Node.js (made by tools/node, 64-bit phones): for YouTube's puzzle yt-dlp prefers it to the slow QuickJS, and
+     * if Node.js fails, yt-dlp goes on with QuickJS by itself. Phones without it keep QuickJS alone.
+     */
+    static final String NODE = "libnode.so";
+
+    static void addNode(Context c, YoutubeDLRequest r) {
+        File n = new File(c.getApplicationInfo().nativeLibraryDir, NODE);
+        if (n.isFile()) r.addOption("--js-runtimes", "node:" + n.getAbsolutePath());
+    }
+
+    /** YouTube's quick way first: the "visionos" player needs no JavaScript, so no slow QuickJS (about 4 seconds instead of 15 or more). */
+    static final String FAST_YOUTUBE = "youtube:player_client=visionos";
+
     /** Facts about a link (yt-dlp's JSON). Runs on a background thread. */
     static String info(Context c, String url, boolean playlist) throws Exception {
-        YoutubeDLRequest r = new YoutubeDLRequest(url);
-        Login.addCookies(c, r, url);
-        r.addOption("--dump-single-json");
-        r.addOption("--no-warnings");
-        r.addOption("--socket-timeout", "30");
-        if (playlist) {
-            r.addOption("--flat-playlist");
-            r.addOption("--yes-playlist");
-        } else {
-            r.addOption("--no-playlist");
+        Throwable second = null;
+        if (Engine2.wants(url) && Engine2.present(c)) {
+            // TikTok and Instagram: the second engine (it can look like a web browser)
+            try {
+                long t0 = System.currentTimeMillis();
+                String out = Engine2.info(c, infoRequest(c, url, playlist, null).buildCommand());
+                AppLog.info(c, "Engine", "found with the second engine in " + (System.currentTimeMillis() - t0) + " ms");
+                return out;
+            } catch (Throwable t) {
+                second = t;
+                // its answer stands when it really ran (the first engine would only say less); else the first one tries
+                if (Engine2.isReady()) throw new Exception(t.getMessage(), t);
+                AppLog.info(c, "Engine", "the second engine is not ready (" + firstLine(t.getMessage()) + "); trying the first");
+            }
         }
+        try {
+            return info1(c, url, playlist);
+        } catch (Exception e) {
+            if (second == null && Engine2.helps(e.getMessage()) && Engine2.prepare(c)) {
+                AppLog.info(c, "Engine", "the site wants a browser look; trying the second engine");
+                return Engine2.info(c, infoRequest(c, url, playlist, null).buildCommand());
+            }
+            throw e;
+        }
+    }
+
+    private static String info1(Context c, String url, boolean playlist) throws Exception {
+        if (!playlist && Formats.isYouTube(url)) {
+            long t0 = System.currentTimeMillis();
+            try {
+                String fast = info(c, url, false, FAST_YOUTUBE);
+                if (Formats.usable(fast)) {
+                    AppLog.info(c, "Engine", "found the quick way in " + (System.currentTimeMillis() - t0) + " ms");
+                    return fast;
+                }
+                AppLog.info(c, "Engine", "the quick way gave too few qualities; asking the usual way");
+            } catch (Throwable t) {
+                AppLog.info(c, "Engine", "the quick way did not work (" + firstLine(t.getMessage()) + "); asking the usual way");
+            }
+        }
+        long t1 = System.currentTimeMillis();
+        String out = info(c, url, playlist, null);
+        AppLog.info(c, "Engine", "found in " + (System.currentTimeMillis() - t1) + " ms");
+        return out;
+    }
+
+    private static String info(Context c, String url, boolean playlist, String extractorArgs) throws Exception {
+        YoutubeDLRequest r = infoRequest(c, url, playlist, extractorArgs);
         LOCK.readLock().lock();
         try {
             YoutubeDLResponse res = YoutubeDL.getInstance().execute(r, null, false, null);
@@ -143,9 +261,38 @@ final class Engine {
         }
     }
 
+    private static YoutubeDLRequest infoRequest(Context c, String url, boolean playlist, String extractorArgs) {
+        YoutubeDLRequest r = new YoutubeDLRequest(url);
+        Login.addCookies(c, r, url);
+        r.addOption("--dump-single-json");
+        r.addOption("--no-warnings");
+        r.addOption("--socket-timeout", "30");
+        r.addOption("--cache-dir", cacheDir(c).getAbsolutePath());
+        addNode(c, r);
+        if (extractorArgs != null) r.addOption("--extractor-args", extractorArgs);
+        if (playlist) {
+            r.addOption("--flat-playlist");
+            r.addOption("--yes-playlist");
+            // a YouTube "Mix" (a list made for you, links with list=RD...) never ends: the first 100 are enough
+            if (Formats.isMix(url)) r.addOption("--playlist-end", "100");
+        } else {
+            r.addOption("--no-playlist");
+        }
+        return r;
+    }
+
+    static String firstLine(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        int n = t.indexOf('\n');
+        t = n > 0 ? t.substring(0, n) : t;
+        return t.length() > 200 ? t.substring(0, 200) : t;
+    }
+
     /** A YouTube search: the first results (yt-dlp's JSON). Runs on a background thread. */
-    static String search(String words, int count) throws Exception {
+    static String search(Context c, String words, int count) throws Exception {
         YoutubeDLRequest r = new YoutubeDLRequest("ytsearch" + count + ":" + words);
+        r.addOption("--cache-dir", cacheDir(c).getAbsolutePath());
         r.addOption("--flat-playlist");
         r.addOption("--dump-single-json");
         r.addOption("--no-warnings");
@@ -160,8 +307,30 @@ final class Engine {
 
     interface Progress { void on(float percent, String line); }
 
-    /** A download; throws when it fails or is cancelled. Runs on a background thread. */
-    static void download(YoutubeDLRequest r, String id, final Progress p) throws Exception {
+    /**
+     * A download; throws when it fails or is cancelled. Runs on a background thread. TikTok and Instagram go to the
+     * second engine when the phone has it; any link goes to it when the first engine says the site wants a browser look.
+     */
+    static void download(Context c, String url, YoutubeDLRequest r, String id, final Progress p) throws Exception {
+        if (Engine2.wants(url) && Engine2.present(c) && Engine2.prepare(c)) {
+            Engine2.download(c, r.buildCommand(), id, p);
+            return;
+        }
+        try {
+            download1(r, id, p);
+        } catch (YoutubeDL.CanceledException e) {
+            throw e;
+        } catch (Exception e) {
+            if (Engine2.helps(e.getMessage()) && Engine2.prepare(c)) {
+                AppLog.info(c, "Engine", "the site wants a browser look; downloading with the second engine");
+                Engine2.download(c, r.buildCommand(), id, p);
+                return;
+            }
+            throw e;
+        }
+    }
+
+    private static void download1(YoutubeDLRequest r, String id, final Progress p) throws Exception {
         LOCK.readLock().lock();
         try {
             YoutubeDL.getInstance().execute(r, id, false, new Function3<Float, Long, String, Unit>() {
@@ -177,6 +346,19 @@ final class Engine {
 
     static void cancel(String id) {
         try { YoutubeDL.getInstance().destroyProcessById(id); } catch (Throwable ignored) { }
+        Engine2.cancel(id);
+    }
+
+    /**
+     * yt-dlp's error, said simply, for this link. On a phone without the second engine (32-bit phones), TikTok and
+     * Instagram were tried with the first one; when that fails, the person is told why.
+     */
+    static String plain(Context c, String url, String err) {
+        String p = plain(err);
+        if (Engine2.wants(url) && !Engine2.present(c))
+            p += " TikTok and Instagram need the newer download engine, and it works only on 64-bit phones. "
+                    + "This phone runs the app as 32-bit, so these sites may not work here.";
+        return p;
     }
 
     /** yt-dlp's error, said simply. */

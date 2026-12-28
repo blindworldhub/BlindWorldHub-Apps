@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Uses Smart Downloader on an Android emulator like a person would: waits until the engine is ready, shares a
 video link to the app, downloads it as video (MP4) and as MP3 audio, and checks the files in Download/Smart
-Downloader; then every other file type (M4A, AAC, OPUS, OGG, WAV, FLAC, MKV, 3GP). Then tries a YouTube link (only reported: YouTube often blocks cloud computers).
+Downloader; then every other file type (M4A, AAC, OPUS, OGG, WAV, FLAC, MKV, MOV, AVI, 3GP). The sound of the MP3s is
+measured on the cloud computer (ffprobe): 192 kbps exactly, and the "70 kbps (average)" one near 70 kbps. Every control
+on the screens must have a name a screen reader can say. On the 64-bit test phones, a TikTok and an Instagram link
+go to the second engine (the app's log must say so; the sites themselves may refuse cloud computers, which is only
+reported). Then tries a YouTube link (only reported: YouTube often blocks cloud computers).
 
-Usage: sdsmoke.py APK OUTDIR API"""
+Usage: sdsmoke.py APK OUTDIR API [TARGET]"""
+import json
 import os
 import re
 import subprocess
@@ -12,6 +17,9 @@ import time
 import xml.etree.ElementTree as ET
 
 APK, OUT, API = sys.argv[1], sys.argv[2], int(sys.argv[3])
+TIKTOK = "https://www.tiktok.com/@patroxofficial/video/6742501081818877190"
+INSTAGRAM = "https://www.instagram.com/reel/Chunk8-jurw/"
+FOLDER = "/sdcard/Download/Smart Downloader/"
 PKG = "com.blindworldhub.smartdownloader"
 CLIP = "http://10.0.2.2:8000/clip.mp4"
 os.makedirs(OUT, exist_ok=True)
@@ -121,12 +129,75 @@ def files():
     return adb("shell", "ls -l '/sdcard/Download/Smart Downloader/'")
 
 
+def names():
+    return set(n.strip() for n in adb("shell", "ls -1 '/sdcard/Download/Smart Downloader/'").split("\n") if n.strip())
+
+
+def probe(name):
+    """ffprobe on the cloud computer: the file's kind, bit rate and codecs."""
+    local = os.path.join(OUT, "file-" + re.sub(r"[^A-Za-z0-9.]", "_", name))
+    subprocess.run(["adb", "pull", FOLDER + name, local], capture_output=True, timeout=120)
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,bit_rate:stream=codec_type,codec_name,bit_rate",
+                        "-of", "json", local], capture_output=True, text=True, timeout=60)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"error": r.stderr}
+
+
+def bitrate(info):
+    """The sound's bit rate as the MP3 itself says it (its header), else the whole file's."""
+    for st in info.get("streams", []):
+        if st.get("codec_type") == "audio" and st.get("bit_rate"):
+            return int(st["bit_rate"])
+    return int(info.get("format", {}).get("bit_rate", 0) or 0)
+
+
+def unlabeled(where):
+    """Controls a screen reader could not name: clickable or checkable, with no text, no description, and no
+    named child. They are failures."""
+    bad = []
+    for n in dump().iter("node"):
+        if n.get("package") != PKG or n.get("enabled") != "true":
+            continue
+        if n.get("clickable") != "true" and n.get("checkable") != "true" and n.get("long-clickable") != "true":
+            continue
+        named = n.get("text", "").strip() or n.get("content-desc", "").strip() or n.get("hint", "").strip() or any(
+            (c.get("text", "").strip() or c.get("content-desc", "").strip()) for c in n.iter("node"))
+        if not named and n.get("class", "").endswith("EditText"):
+            # an empty text box is named by its hint, which older test tools do not show: only reported
+            print("labels on %s: a text box shows no hint to the test tool (%s); check by hand" % (where, n.get("bounds")))
+            continue
+        if not named:
+            bad.append("%s %s %s" % (n.get("class"), n.get("resource-id"), n.get("bounds")))
+    print("labels on %s: %s" % (where, "every control has a name" if not bad else "NO NAME: %s" % bad))
+    if bad:
+        fails.append("controls without a spoken name on %s: %s" % (where, bad))
+
+
+def new_file(before, exts, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        for n in names() - before:
+            if any(n.lower().endswith("." + e) for e in exts):
+                return n
+        time.sleep(4)
+    return None
+
+
+def app_log():
+    return adb("shell", "cat", "/data/data/%s/files/log.txt" % PKG)
+
+
 def share(url):
     adb("shell", "am", "start", "-a", "android.intent.action.SEND", "-t", "text/plain",
         "--es", "android.intent.extra.TEXT", "'Watch this " + url + "'", "-n", PKG + "/.MainActivity")
 
 
 def main():
+    adb("root")                     # to read the app's own log (the test phones allow it); the app itself is not changed
+    time.sleep(3)
+    adb("wait-for-device")
     adb("install", "-r", "-g", APK, check=True, timeout=300)
     if API >= 33:
         adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
@@ -141,6 +212,7 @@ def main():
     if not t:
         fails.append("the engine did not get ready")
         return
+    unlabeled("the main screen")
 
     # 1. video
     share(CLIP)
@@ -150,6 +222,7 @@ def main():
     if not t or not (t.startswith("Found.") or t.endswith("file type")):
         fails.append("the clip was not found: %s" % t)
         return
+    unlabeled("the choices after Find")
     tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice")
     tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button")
     t = wait_text(lambda s: s.startswith("Saved: clip") or s.startswith("Failed."), "the video to be saved", 300, scroll=True)
@@ -172,11 +245,37 @@ def main():
     print("Download/Smart Downloader:\n" + ls)
     if not t or "clip.mp3" not in ls:
         fails.append("the MP3 was not saved: %s" % t)
+    else:
+        info = probe("clip.mp3")
+        br = bitrate(info)
+        print("MP3 192 kbps: measured %d bit/s, %s" % (br, info.get("streams")))
+        if not 189000 <= br <= 195000:
+            fails.append("the 192 kbps MP3 measured %d bit/s" % br)
+
+    # 2b. MP3 70 kbps (average): LAME's average bit rate, since 70 is not one of MP3's fixed rates
+    before = names()
+    for _ in range(4):
+        swipe(up=False)
+    tap(lambda n: n.get("text") == "Audio" and n.get("class", "").endswith("RadioButton"), "the Audio choice")
+    tap(lambda n: n.get("text", "").startswith("MP3") and n.get("class", "").endswith("RadioButton"), "the MP3 file type")
+    tap(lambda n: n.get("text", "").startswith("70 kbps (average)"), "MP3 70 kbps (average)")
+    tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (MP3 70)")
+    got = new_file(before, ["mp3"], 240)
+    shot("mp3-70")
+    if not got:
+        fails.append("the 70 kbps MP3 was not saved")
+    else:
+        info = probe(got)
+        br = bitrate(info)
+        print("MP3 70 kbps (average): %s measured %d bit/s" % (got, br))
+        if not 55000 <= br <= 90000:
+            fails.append("the 70 kbps MP3 measured %d bit/s" % br)
 
     # 3. every other file type, one after the other: each must give its file
     for kind, typ, exts in [("Audio", "M4A", ["m4a"]), ("Audio", "AAC", ["aac", "m4a"]), ("Audio", "OPUS", ["opus"]),
                             ("Audio", "OGG", ["ogg"]), ("Audio", "WAV", ["wav"]), ("Audio", "FLAC", ["flac"]),
-                            ("Video", "MKV", ["mkv"]), ("Video", "3GP", ["3gp"])]:
+                            ("Video", "MKV", ["mkv"]), ("Video", "MOV", ["mov"]), ("Video", "AVI", ["avi"]),
+                            ("Video", "3GP", ["3gp"])]:
         before = set(files().split("\n"))
         for _ in range(4):
             swipe(up=False)
@@ -195,6 +294,46 @@ def main():
         print("%s %s: %s" % (kind, typ, got or "NOT SAVED"))
         if not got:
             fails.append("%s %s was not saved" % (kind, typ))
+        elif typ in ("MOV", "AVI"):
+            name = got.split(None, 7)[-1] if got.count(" ") >= 7 else got
+            name = next((n for n in names() if got.endswith(n)), name)
+            info = probe(name)
+            codecs = sorted(st.get("codec_name", "") for st in info.get("streams", []))
+            fmt = info.get("format", {}).get("format_name", "")
+            print("   %s: %s %s" % (typ, fmt, codecs))
+            want = {"MOV": ("mov", {"h264", "aac"}), "AVI": ("avi", {"mpeg4", "mp3"})}[typ]
+            if want[0] not in fmt or not want[1] <= set(codecs):
+                fails.append("%s is not right: %s %s" % (typ, fmt, codecs))
+
+    # 3b. TikTok and Instagram: the second engine (only in the 64-bit test phones)
+    if "x86_64" in adb("shell", "getprop", "ro.product.cpu.abi"):
+        for site, link in (("TikTok", TIKTOK), ("Instagram", INSTAGRAM)):
+            for _ in range(4):
+                swipe(up=False)
+            share(link)
+            t = wait_text(lambda s: s.startswith("Found.") or s.endswith("file type") or "did not work" in s or "not available" in s
+                          or "sign in" in s or "not supported" in s or "No internet" in s, site, 240)
+            shot(site.lower())
+            log = app_log()
+            ready = re.findall(r"Engine2.*(ready[^\n]*|could not get ready[^\n]*)", log)
+            used = "found with the second engine" in log
+            print("%s: %s | second engine: %s | used: %s" % (site, t, ready[-1] if ready else "no word in the log", used))
+            if not ready or "could not get ready" in (ready[-1] if ready else ""):
+                fails.append("the second engine did not get ready: %s" % (ready[-1] if ready else "no word in the log"))
+                break
+            if t and (t.startswith("Found.") or t.endswith("file type")):
+                if not used:
+                    fails.append("%s was found, but not with the second engine" % site)
+                before = names()
+                tap(lambda n: n.get("text") == "Video" and n.get("class", "").endswith("RadioButton"), "the Video choice (%s)" % site)
+                tap(lambda n: n.get("text") == "Download" and n.get("class", "").endswith("Button"), "the Download button (%s)" % site)
+                got = new_file(before, ["mp4", "mkv", "webm"], 300)
+                shot(site.lower() + "-saved")
+                print("%s download: %s" % (site, got or "NOT SAVED"))
+                if not got:
+                    fails.append("%s was found but not saved" % site)
+            else:
+                print("SITE RESULT (not a failure: sites may refuse cloud computers): %s %s" % (site, t))
 
     # 4. YouTube (reported only)
     for _ in range(4):
@@ -212,7 +351,7 @@ finally:
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
         f.write(adb("logcat", "-d", "-t", "4000", timeout=60))
     with open(os.path.join(OUT, "app-log.txt"), "w") as f:
-        f.write(adb("shell", "run-as", PKG, "cat", "files/log.txt"))
+        f.write(app_log())
     shot("end")
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

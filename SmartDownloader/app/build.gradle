@@ -18,8 +18,8 @@ android {
         applicationId 'com.blindworldhub.smartdownloader'
         minSdk 26          // Android 8.0
         targetSdk 36       // Android 16 (runs on newer Android as well)
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
         ndk {
             if (withX86) abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
             else abiFilters 'arm64-v8a', 'armeabi-v7a'
@@ -36,6 +36,14 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    sourceSets {
+        main {
+            // made by the workflow, not kept in git: the second engine (tools/engine2: Python 3.14, curl_cffi,
+            // yt-dlp, for TikTok and Instagram) and Node.js (tools/node, for YouTube's puzzle); 64-bit only
+            jniLibs.srcDirs += ['src/engine2/jniLibs', 'src/node/jniLibs']
+        }
     }
 
     packaging {

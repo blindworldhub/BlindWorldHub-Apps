@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Only to ask Android (the person answers Allow or Deny) that downloads are not stopped to save the battery. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only to open Android's installer for a new version of this app (the person confirms it there). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

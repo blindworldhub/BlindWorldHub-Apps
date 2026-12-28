@@ -4,3 +4,5 @@ app/build/
 local.properties
 *.jks
 *.keystore
+app/src/engine2/
+app/src/node/

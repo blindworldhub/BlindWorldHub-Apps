@@ -33,6 +33,13 @@ final class Job {
     volatile int item, items;                           // a playlist: "video 3 of 20"
     volatile String got = "", total = "", speed = "";   // "12.5 MB", "40 MB", "1.2 MB per second"
     volatile long eta = -1;                             // seconds left, -1 when not known
+    // while it runs (not kept in the file)
+    volatile boolean usingInfo, slowRestart;            // with the facts Find got; started again because too slow
+    volatile long speedStart;                           // when the speed check began (0 not yet, -1 done)
+    volatile double speedStartBytes;
+    volatile int skipped;                               // playlist videos skipped: downloaded before with this choice
+    volatile boolean stoppedByClose;                    // it was going on when the app was closed (goes on by itself)
+    volatile int closedCount;                           // how many times in a row the closing stopped it (kept)
     final List<Saver.Saved> saved = Collections.synchronizedList(new ArrayList<Saver.Saved>());
 
     Job(String id, String url, String title, String choice, boolean playlist, boolean audio, List<String> args, long bytes, long made) {
@@ -45,6 +52,13 @@ final class Job {
         this.args = Collections.unmodifiableList(new ArrayList<String>(args));
         this.bytes = bytes;
         this.made = made;
+    }
+
+    /** This download with one more yt-dlp option. */
+    Job withArg(String a) {
+        List<String> more = new ArrayList<String>(args);
+        more.add(a);
+        return new Job(id, url, title, choice, playlist, audio, more, bytes, made);
     }
 
     /** The same download again, as a new job. */
@@ -88,7 +102,7 @@ final class Job {
             }
             case DONE: {
                 int n = mediaCount();
-                if (saved.isEmpty()) return "Finished, but no file was saved.";
+                if (saved.isEmpty()) return skippedAll() ? "Finished. " + note : "Finished, but no file was saved.";
                 Saver.Saved m = main();
                 String s = (n <= 1 ? "Saved: " + m.name : n + " files saved") + ", in the " + m.where + " folder.";
                 int subs = saved.size() - n;
@@ -101,6 +115,9 @@ final class Job {
             default: return "Cancelled.";
         }
     }
+
+    /** A playlist where every video had been downloaded before (the note says so). */
+    private boolean skippedAll() { return playlist && note.contains("already downloaded before"); }
 
     static String left(long s) {
         if (s < 60) return s + (s == 1 ? " second left" : " seconds left");
@@ -128,6 +145,7 @@ final class Job {
         o.put("id", id).put("url", url).put("title", title).put("choice", choice).put("playlist", playlist).put("audio", audio);
         o.put("bytes", bytes).put("made", made).put("state", state).put("error", error).put("note", note);
         o.put("percent", (double) percent);
+        o.put("closed", state == DONE || state == FAILED || state == CANCELLED ? 0 : closedCount);
         JSONArray a = new JSONArray();
         for (String s : args) a.put(s);
         o.put("args", a);
@@ -160,10 +178,15 @@ final class Job {
             j.saved.add(new Saver.Saved(Uri.parse(s.optString("uri")), s.optString("name"), s.optString("where"),
                     s.optString("mime"), p.length() == 0 ? null : p));
         }
-        // a download that was going on when the app was closed can go on later
+        j.closedCount = o.optInt("closed", 0);
+        // a download that was going on when the app was closed (or the phone stopped it) goes on by itself when the
+        // app is opened again (DownloadService.resumeStopped); after 3 times in a row it waits for Resume
         if (j.state == RUNNING || j.state == WAITING) {
             j.state = PAUSED;
-            j.error = "It stopped when the app was closed.";
+            j.closedCount++;
+            j.stoppedByClose = j.closedCount <= 3;
+            j.error = j.stoppedByClose ? "It stopped when the app was closed. It goes on by itself."
+                    : "It stopped when the app was closed.";
         }
         return j;
     }

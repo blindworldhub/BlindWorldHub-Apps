@@ -181,7 +181,43 @@ public final class DownloadService extends Service {
 
     private static void startService(Context c) {
         Intent i = new Intent(c, DownloadService.class).setAction(ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+        } catch (Throwable t) {
+            // Android did not allow it now (the app is not on the screen, or today's time for downloads is used up)
+            AppLog.error(c, "Download", "could not start the downloads", t);
+            pauseWaiting("Android did not let the download start now. Open the app and press Resume.");
+        }
+    }
+
+    /** The waiting downloads wait for Resume, with a reason. */
+    private static void pauseWaiting(String why) {
+        Job w;
+        while ((w = QUEUE.poll()) != null) { if (w.state == Job.WAITING) { w.state = Job.PAUSED; w.error = why; } }
+        changed(true);
+    }
+
+    /**
+     * When the app is opened: the downloads that were going on when the app was closed (or the phone stopped it) go
+     * on by themselves, from what they already have. Called while the app is on the screen, so Android lets it start.
+     */
+    static void resumeStopped(Context c) {
+        boolean any = false;
+        synchronized (JOBS) {
+            for (Job j : JOBS) {
+                if (j.state == Job.PAUSED && j.stoppedByClose) {
+                    j.stoppedByClose = false;
+                    j.state = Job.WAITING;
+                    j.error = "";
+                    j.step = "Waiting";
+                    QUEUE.add(j);
+                    any = true;
+                }
+            }
+        }
+        if (!any) return;
+        changed(true);
+        startService(c);
     }
 
     static void cancel(Context c, Job j) {
@@ -191,6 +227,8 @@ public final class DownloadService extends Service {
         j.state = Job.CANCELLED;
         if (!wasWaiting && !wasPaused) Engine.cancel(j.id);
         if (wasPaused) deleteAll(tmpDir(c, j));
+        //noinspection ResultOfMethodCallIgnored
+        infoFile(c, j).delete();
         changed(true);
     }
 
@@ -208,6 +246,8 @@ public final class DownloadService extends Service {
 
     static void resume(Context c, Job j) {
         if (j.state != Job.PAUSED) return;
+        j.stoppedByClose = false;
+        j.closedCount = 0;
         j.state = Job.WAITING;
         j.error = "";
         j.step = "Waiting";
@@ -291,6 +331,7 @@ public final class DownloadService extends Service {
                 current = j;
                 run(j);
                 current = null;
+                if (j.finished()) j.closedCount = 0;
                 changed(true);
                 done(j);
             }
@@ -300,8 +341,15 @@ public final class DownloadService extends Service {
             MAIN.post(new Runnable() {
                 @Override public void run() {
                     if (running || !QUEUE.isEmpty()) {
-                        startService(new Intent(DownloadService.this, DownloadService.class).setAction(ACTION_START));
-                        return;
+                        // a download was added just as the last one ended: go on (safely: if Android does not allow it
+                        // now, those downloads wait for Resume instead of the app stopping)
+                        try {
+                            startService(new Intent(DownloadService.this, DownloadService.class).setAction(ACTION_START));
+                            return;
+                        } catch (Throwable t) {
+                            AppLog.error(DownloadService.this, "Download", "could not go on with the next download", t);
+                            pauseWaiting("Android did not let the download go on. Open the app and press Resume.");
+                        }
                     }
                     stopForeground(true);
                     stopSelf();
@@ -334,13 +382,40 @@ public final class DownloadService extends Service {
         return false;
     }
 
-    private YoutubeDLRequest request(Job j, File tmp, List<String> args) {
-        YoutubeDLRequest r = new YoutubeDLRequest(j.url);
+    /** The facts that Find got for this download (one video), kept so the download does not ask the site again. */
+    static File infoFile(Context c, Job j) { return new File(new File(c.getCacheDir(), "found"), j.id + ".json"); }
+
+    /** Saved facts are used for half an hour; the site's links in them stop working after some hours. */
+    private static final long INFO_FRESH = 30L * 60 * 1000;
+
+    private boolean canUseInfo(Job j) {
+        if (j.playlist) return false;
+        File f = infoFile(this, j);
+        return f.isFile() && f.length() > 2 && System.currentTimeMillis() - f.lastModified() < INFO_FRESH;
+    }
+
+    /** The playlist videos already downloaded with this same choice (yt-dlp skips them). */
+    static File archiveFile(Context c, Job j) {
+        File d = new File(c.getFilesDir(), "downloaded");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return new File(d, Integer.toHexString(j.choice.hashCode()) + ".txt");
+    }
+
+    private YoutubeDLRequest request(Job j, File tmp, List<String> args, boolean useInfo) {
+        YoutubeDLRequest r = useInfo ? new YoutubeDLRequest(java.util.Collections.<String>emptyList()) : new YoutubeDLRequest(j.url);
+        if (useInfo) r.addOption("--load-info-json", infoFile(this, j).getAbsolutePath());
         r.addCommands(args);
         Login.addCookies(this, r, j.url);
+        r.addOption("--cache-dir", Engine.cacheDir(this).getAbsolutePath());
+        Engine.addNode(this, r);
         r.addOption("-o", tmp.getAbsolutePath() + "/" + (j.playlist ? "%(playlist_index)03d - %(title).120B.%(ext)s" : "%(title).150B.%(ext)s"));
         r.addOption(j.playlist ? "--yes-playlist" : "--no-playlist");
-        if (j.playlist) r.addOption("--ignore-errors");
+        if (j.playlist) {
+            r.addOption("--ignore-errors");
+            r.addOption("--download-archive", archiveFile(this, j).getAbsolutePath());
+            if (Formats.isMix(j.url)) r.addOption("--playlist-end", "100");
+        }
         r.addOption("--no-mtime");
         r.addOption("--windows-filenames");
         r.addOption("--continue");
@@ -369,17 +444,32 @@ public final class DownloadService extends Service {
         File tmp = tmpDir(this, j);
         tmp.mkdirs();                          // what a paused download already has stays here
         List<String> args = j.args;
+        boolean useInfo = canUseInfo(j);
+        j.skipped = 0;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 j.step = "Downloading";
+                j.usingInfo = useInfo;
+                j.slowRestart = false;
+                j.speedStart = 0;
                 changed(false);
-                Engine.download(request(j, tmp, args), j.id, new Engine.Progress() {
+                Engine.download(this, j.url, request(j, tmp, args, useInfo), j.id, new Engine.Progress() {
                     @Override public void on(float percent, String line) { progress(j, percent, line); }
                 });
                 break;
             } catch (Throwable t) {
                 if (j.state == Job.PAUSED) return;                                  // Resume goes on from here
                 if (j.state == Job.CANCELLED) { deleteAll(tmp); return; }
+                if (useInfo && j.state == Job.RUNNING) {
+                    // the facts Find got did not work now (too old, or the site's link was slow or refused): the site
+                    // is asked again, and the download goes on from the part it already has
+                    AppLog.info(this, "Download", (j.slowRestart ? "too slow with the saved facts" : "the saved facts did not work: "
+                            + Engine.firstLine(t.getMessage())) + "; asking the site again");
+                    useInfo = false;
+                    attempt--;
+                    j.percent = -1;
+                    continue;
+                }
                 String msg = String.valueOf(t.getMessage());
                 j.errorDetail = msg.length() > 6000 ? msg.substring(msg.length() - 6000) : msg;
                 AppLog.error(this, "Download", "failed: " + j.url + (attempt > 0 ? " (second try, without the extras)" : ""), t);
@@ -395,8 +485,10 @@ public final class DownloadService extends Service {
                 }
                 if (!j.playlist || !hasFiles(tmp)) {
                     j.state = Job.FAILED;
-                    if (j.error.length() == 0) j.error = Engine.plain(msg);
+                    if (j.error.length() == 0) j.error = Engine.plain(this, j.url, msg);
                     deleteAll(tmp);
+                    //noinspection ResultOfMethodCallIgnored
+                    infoFile(this, j).delete();
                     return;
                 }
                 j.error = "Some videos of the playlist could not be downloaded.";
@@ -434,9 +526,15 @@ public final class DownloadService extends Service {
             f.delete();                         // at once, so the phone never holds a big file twice for long
         }
         deleteAll(tmp);
-        if (j.saved.isEmpty()) {
+        //noinspection ResultOfMethodCallIgnored
+        infoFile(this, j).delete();
+        if (j.skipped > 0) j.note = (j.skipped == 1 ? "1 video was" : j.skipped + " videos were")
+                + " already downloaded before with this same choice, so " + (j.skipped == 1 ? "it was" : "they were") + " skipped.";
+        if (j.saved.isEmpty() && j.skipped > 0 && failedSaves == 0) {
+            j.state = Job.DONE;                 // everything was downloaded before
+        } else if (j.saved.isEmpty()) {
             j.state = Job.FAILED;
-            j.error = failedSaves > 0 ? "The file could not be saved in the Download folder. Is the storage full?" : Engine.plain(j.errorDetail);
+            j.error = failedSaves > 0 ? "The file could not be saved in the Download folder. Is the storage full?" : Engine.plain(this, j.url, j.errorDetail);
         } else {
             if (failedSaves > 0) j.error = failedSaves + " file(s) could not be saved.";
             j.state = Job.DONE;
@@ -448,6 +546,7 @@ public final class DownloadService extends Service {
         if (j.state != Job.RUNNING) return;
         Matcher m = ITEM.matcher(line);
         Matcher p = PROGRESS.matcher(line);
+        if (line.contains("has already been recorded in the archive")) j.skipped++;
         if (m.find()) {
             try { j.item = Integer.parseInt(m.group(1)); j.items = Integer.parseInt(m.group(2)); } catch (Exception ignored) { }
             j.percent = 0;
@@ -476,6 +575,7 @@ public final class DownloadService extends Service {
                     j.got = mb(total * Math.min(100, Math.max(0, Double.parseDouble(p.group(1)))) / 100.0);
                     j.speed = p.group(4) != null ? mb(bytes(p.group(4), p.group(5))) + " per second" : "";
                     j.eta = p.group(6) != null ? seconds(p.group(6)) : -1;
+                    watchSpeed(j, total, total * Math.min(100, Math.max(0, Double.parseDouble(p.group(1)))) / 100.0);
                 } catch (Exception ignored) { }
             }
         }
@@ -485,6 +585,24 @@ public final class DownloadService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) try { nm.notify(NOTE_WORK, working(j.title + ": " + j.status())); } catch (Throwable ignored) { }
             changed(false);
+        }
+    }
+
+    /**
+     * With the facts Find got, the site's links can be slow (YouTube slows some of them down). After 25 seconds, a
+     * download of more than 8 MB that gets less than 48 KB a second is started again the usual way, once; it goes on
+     * from the part it already has.
+     */
+    private static void watchSpeed(Job j, double total, double got) {
+        if (!j.usingInfo || j.slowRestart || j.playlist) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (j.speedStart == 0) { j.speedStart = now; j.speedStartBytes = got; return; }
+        if (j.speedStart < 0 || now - j.speedStart < 25000) return;
+        double rate = (got - j.speedStartBytes) / ((now - j.speedStart) / 1000.0);
+        j.speedStart = -1;                                  // checked once
+        if (total > 8.0 * 1024 * 1024 && got < total / 2 && rate < 48 * 1024) {
+            j.slowRestart = true;
+            Engine.cancel(j.id);
         }
     }
 

@@ -110,6 +110,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
     @Override
     protected void onResume() {
         super.onResume();
+        DownloadService.resumeStopped(this);
         onJobs();
         Updates.resumed(this);
         if (!pollAsked) {
@@ -511,7 +512,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
                 try {
                     m = Formats.parse(Engine.info(MainActivity.this, url, playlist));
                 } catch (Throwable t) {
-                    err = Engine.plain(t.getMessage());
+                    err = Engine.plain(MainActivity.this, url, t.getMessage());
                     AppLog.error(MainActivity.this, "Find", "could not read " + url, t);
                 }
                 final Formats.Media fm = m;
@@ -552,7 +553,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
                 Formats.Media m = null;
                 String err = null;
                 try { m = Formats.parse(Engine.info(MainActivity.this, url, true)); } catch (Throwable t) {
-                    err = Engine.plain(t.getMessage());
+                    err = Engine.plain(MainActivity.this, url, t.getMessage());
                     AppLog.error(MainActivity.this, "Find", "could not read the playlist " + url, t);
                 }
                 final Formats.Media fm = m;
@@ -626,6 +627,8 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
         if ("MP4".equals(t)) return "MP4 (plays everywhere)";
         if ("MKV".equals(t)) return "MKV";
         if ("WEBM".equals(t)) return "WEBM";
+        if ("MOV".equals(t)) return "MOV (for iPhone and Mac)";
+        if ("AVI".equals(t)) return "AVI (for old players and TVs)";
         if ("3GP".equals(t)) return "3GP (small, for old phones)";
         return t;
     }
@@ -684,7 +687,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
                 List<Formats.Found> list = null;
                 String err = null;
                 try {
-                    list = Formats.searchResults(Engine.search(w, 20));
+                    list = Formats.searchResults(Engine.search(MainActivity.this, w, 20));
                 } catch (Throwable t) {
                     err = Engine.plain(t.getMessage());
                     AppLog.error(MainActivity.this, "Search", "could not search", t);
@@ -767,6 +770,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
         final String choice = o.type + ", " + o.label + extra;
         final Job j = new Job("j" + System.currentTimeMillis(), mediaUrl, media.title, choice, media.playlist, o.audio, args, o.bytes,
                 System.currentTimeMillis());
+        keepFacts(j, media);
         Job same = DownloadService.same(mediaUrl, choice);
         if (same != null) {
             String when = same.state == Job.DONE ? "You already downloaded this, with the same choice." : "This is already in the list of downloads, with the same choice.";
@@ -774,12 +778,27 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
                     .setTitle("Already downloaded")
                     .setMessage(when + "\n" + same.title + "\n" + same.choice + "\n\nDo you want to download it again?")
                     .setPositiveButton("Download again", new DialogInterface.OnClickListener() {
-                        @Override public void onClick(DialogInterface d, int w) { checkSpace(j); }
+                        // a playlist: download again also the videos that were downloaded before with this choice
+                        @Override public void onClick(DialogInterface d, int w) { checkSpace(j.playlist ? j.withArg("--no-download-archive") : j); }
                     })
                     .setNegativeButton("Cancel", null).show();
             return;
         }
         checkSpace(j);
+    }
+
+    /** Keeps what Find got (one video), so the download can use it at once instead of asking the site again. */
+    private void keepFacts(Job j, Formats.Media m) {
+        if (m.playlist || m.json.length() == 0) return;
+        try {
+            java.io.File f = DownloadService.infoFile(this, j);
+            //noinspection ResultOfMethodCallIgnored
+            f.getParentFile().mkdirs();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            try { out.write(m.json.getBytes("UTF-8")); } finally { out.close(); }
+        } catch (Throwable t) {
+            AppLog.error(this, "Download", "could not keep the found facts (the download asks the site again)", t);
+        }
     }
 
     /** The phone needs room for the download and for the finished file (about twice the size, for a moment). */
@@ -810,6 +829,7 @@ public final class MainActivity extends Activity implements Engine.Listener, Dow
         }
         DownloadService.add(this, j);
         say("Download started: " + j.title + ". You can follow it below, under Downloads, and in the notification.");
+        Battery.askOnce(this);
     }
 
     @Override

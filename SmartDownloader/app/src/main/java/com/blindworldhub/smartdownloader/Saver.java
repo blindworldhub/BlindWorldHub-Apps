@@ -112,6 +112,8 @@ final class Saver {
         if (n.endsWith(".wav")) return "audio/wav";
         if (n.endsWith(".flac")) return "audio/flac";
         if (n.endsWith(".3gp")) return "video/3gpp";
+        if (n.endsWith(".mov")) return "video/quicktime";
+        if (n.endsWith(".avi")) return "video/x-msvideo";
         if (n.endsWith(".srt")) return "application/x-subrip";
         if (n.endsWith(".vtt")) return "text/vtt";
         return "application/octet-stream";
